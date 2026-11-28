@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TopBar from './components/TopBar.vue'
 import PreviewStage from './components/PreviewStage.vue'
 import SettingsSidebar from './components/SettingsSidebar.vue'
@@ -14,6 +14,7 @@ import { useSlideshow } from './composables/useSlideshow'
 import { usePwaInstall } from './composables/usePwaInstall'
 import { useProjectLibrary } from './composables/useProjectLibrary'
 import { useFirstVisitWelcome } from './composables/useFirstVisitWelcome'
+import { exportPhotoArchive } from './engine/photoArchive'
 import { exportSlideshowVideo } from './engine/exporter'
 import type { SettingsSectionId } from './config/settingsSections'
 import type { ExportProgress } from './types/slideshow'
@@ -78,6 +79,9 @@ let activeExportAbortController: AbortController | null = null
 const preparation = useExportPreparation(() => ({
   slides: slides.value, timeline: timeline.value, effects, output,
 }), isPlaying)
+watch(() => output.format, format => {
+  if (format === 'zip') preparation.finish()
+})
 const { enabled: preparationEnabled, status: preparationStatus } = preparation
 
 function toggleMobileSettingsSection(sectionId: SettingsSectionId) {
@@ -161,16 +165,19 @@ async function startExport() {
 
   try {
     const onProgress = (update: ExportProgress) => { exportProgress.value = update }
-    const exportResult = await exportSlideshowVideo({
-      slides: slides.value,
-      timeline: timeline.value,
-      effects: { ...effects },
-      music: { ...music },
-      output: { ...output },
-      signal: activeExportAbortController.signal,
-      acquirePreparedVideo: preparation.acquire(activeExportAbortController.signal, onProgress),
-      onProgress,
-    })
+    const signal = activeExportAbortController.signal
+    const exportResult = output.format === 'zip'
+      ? await exportPhotoArchive(slides.value.map(slide => slide.file), signal, onProgress)
+      : await exportSlideshowVideo({
+          slides: slides.value,
+          timeline: timeline.value,
+          effects: { ...effects },
+          music: { ...music },
+          output: { ...output },
+          signal,
+          acquirePreparedVideo: preparation.acquire(signal, onProgress),
+          onProgress,
+        })
 
     const blobUrl = URL.createObjectURL(exportResult.blob)
     exportProgress.value = {
@@ -305,7 +312,7 @@ onBeforeUnmount(() => {
       @open-projects="openProjectsModal"
     />
 
-    <div v-if="slides.length && preparation.supported" class="flex flex-wrap items-center gap-x-3 border-b border-zinc-800 px-4 py-1.5 text-xs">
+    <div v-if="slides.length && preparation.supported && output.format !== 'zip'" class="flex flex-wrap items-center gap-x-3 border-b border-zinc-800 px-4 py-1.5 text-xs">
       <label class="inline-flex cursor-pointer items-center gap-2">
         <input type="checkbox" class="accent-indigo-500" :checked="preparationEnabled" @change="preparation.toggle()" />
         Prepare export while idle

@@ -185,11 +185,12 @@ export interface MusicConfig {
   error: string | null
 }
 
-export type OutputFormat = 'mp4' | 'webm'
+export type OutputFormat = 'mp4' | 'webm' | 'zip'
 
 export const OUTPUT_FORMAT_OPTIONS: LabeledOption<OutputFormat>[] = [
   { id: 'mp4', label: 'MP4 (H.264)' },
   { id: 'webm', label: 'WebM (VP9)' },
+  { id: 'zip', label: 'ZIP (JPEGs)' },
 ]
 
 export type VideoFrameRate = 30 | 60

@@ -115,9 +115,9 @@ const emit = defineEmits<{
         </span>
       </div>
 
-      <span class="h-3 w-px bg-zinc-800" />
+      <span v-if="props.output.format !== 'zip'" class="h-3 w-px bg-zinc-800" />
 
-      <div class="flex items-center gap-1.5" title="Estimated output file size">
+      <div v-if="props.output.format !== 'zip'" class="flex items-center gap-1.5" title="Estimated output file size">
         <HardDrive class="h-3.5 w-3.5 text-zinc-400" />
         <span class="font-mono text-zinc-200">
           ~{{ formatEstimatedSizeMB(props.estimatedSizeMB) }}

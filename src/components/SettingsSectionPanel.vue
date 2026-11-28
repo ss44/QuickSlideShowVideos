@@ -503,7 +503,7 @@ function submitMusicUrl() {
     <!-- Container Format -->
     <div>
       <label class="mb-1.5 block text-xs text-zinc-300">Container</label>
-      <div class="grid grid-cols-2 gap-1.5">
+      <div class="grid grid-cols-3 gap-1.5">
         <button
           v-for="formatOption in OUTPUT_FORMAT_OPTIONS"
           :key="formatOption.id"
@@ -521,8 +521,11 @@ function submitMusicUrl() {
       </div>
     </div>
 
+    <p v-if="props.output.format === 'zip'" class="text-xs text-zinc-400">
+      Export full-size photos as numbered JPEGs in slideshow order.
+    </p>
     <!-- Resolution Presets -->
-    <div>
+    <div v-else>
       <label class="mb-1.5 block text-xs text-zinc-300">Resolution & Aspect</label>
       <div class="grid grid-cols-2 gap-1.5">
         <button
@@ -547,7 +550,7 @@ function submitMusicUrl() {
     </div>
 
     <!-- FPS & Quality -->
-    <div class="grid grid-cols-2 gap-2">
+    <div v-if="props.output.format !== 'zip'" class="grid grid-cols-2 gap-2">
       <div>
         <label class="mb-1 block text-xs text-zinc-300">Frame Rate</label>
         <div class="grid grid-cols-2 gap-1">
