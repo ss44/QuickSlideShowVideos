@@ -20,7 +20,7 @@ import type {
   SavedMusicRecord,
   SavedProjectSettings,
 } from '../types/project'
-import { RESOLUTION_PRESETS, TRANSITION_OPTIONS } from '../types/slideshow'
+import { OUTPUT_FORMAT_OPTIONS, RESOLUTION_PRESETS, TRANSITION_OPTIONS } from '../types/slideshow'
 import { thumbnailQueue } from '../engine/imageCache'
 import { clampCropOffset } from '../engine/renderer'
 import { sanitizeSlideEffectOverrides } from '../engine/slideEffects'
@@ -577,7 +577,7 @@ export function useSlideshow() {
     effects.colorLook = settings.effects.colorLook || 'none'
     effects.vignette = Boolean(settings.effects.vignette)
 
-    output.format = settings.output.format === 'webm' ? 'webm' : 'mp4'
+    output.format = OUTPUT_FORMAT_OPTIONS.find(option => option.id === settings.output.format)?.id ?? 'mp4'
     const matchedPreset = RESOLUTION_PRESETS.find((preset) => preset.id === settings.output.presetId)
     if (matchedPreset) {
       output.presetId = matchedPreset.id

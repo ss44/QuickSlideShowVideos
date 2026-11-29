@@ -33,7 +33,7 @@ interface ThumbnailGenerationJob {
  * Retries once without options only if the browser rejects the `imageOrientation` option itself;
  * throws for undecodable or corrupted files so callers can reject them cleanly.
  */
-async function decodeOrientedImageBitmap(file: Blob): Promise<ImageBitmap> {
+export async function decodeOrientedImageBitmap(file: Blob): Promise<ImageBitmap> {
   try {
     return await createImageBitmap(file, { imageOrientation: 'from-image' })
   } catch (err) {

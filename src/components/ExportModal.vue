@@ -49,14 +49,15 @@ const estimatedRemainingText = computed(() => {
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <h3 class="text-base font-semibold text-zinc-100">
-              <span v-if="props.progress.phase === 'done'">Video Ready!</span>
+              <span v-if="props.progress.phase === 'done'">{{ props.output.format === 'zip' ? 'ZIP Ready!' : 'Video Ready!' }}</span>
               <span v-else-if="props.progress.phase === 'error'">Export Failed</span>
               <span v-else-if="props.progress.phase === 'cancelled'">Export Cancelled</span>
+              <span v-else-if="props.output.format === 'zip'">Creating ZIP</span>
               <span v-else>Rendering {{ props.output.format.toUpperCase() }}</span>
             </h3>
             <p class="mt-0.5 text-xs text-zinc-400">
-              {{ props.slideCount }} photos · {{ formatTime(props.totalDuration) }} ·
-              {{ props.output.width }}×{{ props.output.height }} @ {{ props.output.fps }}fps
+              {{ props.slideCount }} photos <span v-if="props.output.format !== 'zip'">· {{ formatTime(props.totalDuration) }} ·
+              {{ props.output.width }}×{{ props.output.height }} @ {{ props.output.fps }}fps</span>
             </p>
           </div>
           <button
@@ -95,7 +96,7 @@ const estimatedRemainingText = computed(() => {
           </div>
 
           <p class="rounded-lg bg-zinc-900/80 p-2.5 text-[11px] text-zinc-400">
-            Everything is encoding directly in your browser. Keep this tab open until complete.
+            Keep this tab open until the export finishes.
           </p>
 
           <div class="flex justify-end pt-1">
@@ -118,7 +119,7 @@ const estimatedRemainingText = computed(() => {
             <div class="min-w-0 text-xs">
               <div class="truncate font-semibold text-emerald-200">{{ props.progress.fileName }}</div>
               <div class="mt-0.5 text-emerald-300/80">
-                {{ formattedFileSize }} · Rendered in
+                {{ formattedFileSize }} · Exported in
                 {{ formatTime(Math.max(1, Math.round(props.progress.elapsedMs / 1000))) }}
               </div>
             </div>
