@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Play,
   Pause,
+  Maximize,
+  Minimize,
   SkipBack,
   SkipForward,
   Volume2,
@@ -88,6 +90,31 @@ const emit = defineEmits<{
   (e: 'openSavedProject', projectId: string): void
   (e: 'openProjectsModal'): void
 }>()
+
+const previewPlayerRef = ref<HTMLElement | null>(null)
+const canFullscreen = Boolean(document.fullscreenEnabled)
+const isFullscreen = ref(false)
+const fullscreenError = ref('')
+const fullscreenLabel = computed(() => isFullscreen.value ? 'Exit fullscreen' : 'Enter fullscreen')
+
+function syncFullscreenState() {
+  isFullscreen.value = Boolean(previewPlayerRef.value && document.fullscreenElement === previewPlayerRef.value)
+  fullscreenError.value = ''
+}
+
+async function toggleFullscreen() {
+  const player = previewPlayerRef.value
+  if (!player) return
+  try {
+    if (document.fullscreenElement === player) {
+      await document.exitFullscreen()
+    } else {
+      await player.requestFullscreen()
+    }
+  } catch {
+    fullscreenError.value = 'The browser could not switch fullscreen mode.'
+  }
+}
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const canvasViewportRef = ref<HTMLElement | null>(null)
@@ -725,11 +752,13 @@ watch(
 )
 
 onMounted(() => {
+  document.addEventListener('fullscreenchange', syncFullscreenState)
   document.addEventListener('pointerdown', handleDocumentPointerDown)
   void renderFrameAtTime(props.currentTime)
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', syncFullscreenState)
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
   if (clearSuppressedClickTimeoutId !== null) {
     clearTimeout(clearSuppressedClickTimeoutId)
@@ -898,7 +927,11 @@ defineExpose({ openFilePicker, clearBitmapCache })
     </div>
 
     <!-- Preview Stage (When Photos Are Loaded) -->
-    <div v-else class="flex h-full min-h-0 w-full flex-col items-center justify-between gap-2.5 sm:gap-3">
+    <div
+      v-else
+      ref="previewPlayerRef"
+      class="flex h-full min-h-0 w-full flex-col items-center justify-between gap-2.5 fullscreen:bg-black fullscreen:p-2 sm:gap-3"
+    >
       <!-- Canvas Container -->
       <div
         ref="canvasViewportRef"
@@ -943,9 +976,21 @@ defineExpose({ openFilePicker, clearBitmapCache })
 
           <!-- Top-right editor overlays (never rendered onto exported video) -->
           <div
-            v-if="canRepositionActiveSlide || activeSlideQualityWarning"
+            v-if="canFullscreen || canRepositionActiveSlide || activeSlideQualityWarning"
             class="pointer-events-none absolute top-2 right-2 flex flex-col items-end gap-1.5 sm:top-3 sm:right-3"
           >
+            <button
+              v-if="canFullscreen"
+              type="button"
+              class="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-md bg-black/65 text-white backdrop-blur-sm transition hover:bg-black/85"
+              :title="fullscreenLabel"
+              :aria-label="fullscreenLabel"
+              @click="toggleFullscreen"
+            >
+              <Minimize v-if="isFullscreen" class="h-4 w-4" />
+              <Maximize v-else class="h-4 w-4" />
+            </button>
+
             <!-- Crop framing hint & reset control (Crop Fill mode only) -->
             <div
               v-if="canRepositionActiveSlide"
@@ -993,6 +1038,7 @@ defineExpose({ openFilePicker, clearBitmapCache })
       <div
         class="flex w-full max-w-3xl shrink-0 flex-col gap-1.5 rounded-xl border border-zinc-800/80 bg-zinc-900/80 px-3 py-2 backdrop-blur sm:gap-2 sm:px-4 sm:py-2.5"
       >
+        <p v-if="fullscreenError" role="status" class="text-xs text-amber-300">{{ fullscreenError }}</p>
         <!-- Scrubber (generous 28px touch target with crisp visual track and non-clipping full timers) -->
         <div class="relative flex items-center gap-2.5 sm:gap-3">
           <span
