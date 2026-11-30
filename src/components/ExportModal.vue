@@ -56,7 +56,7 @@ const estimatedRemainingText = computed(() => {
               <span v-else>Rendering {{ props.output.format.toUpperCase() }}</span>
             </h3>
             <p class="mt-0.5 text-xs text-zinc-400">
-              {{ props.slideCount }} photos <span v-if="props.output.format !== 'zip'">· {{ formatTime(props.totalDuration) }} ·
+              {{ props.slideCount }} {{ props.output.format === 'zip' ? 'photos' : 'slides' }} <span v-if="props.output.format !== 'zip'">· {{ formatTime(props.totalDuration) }} ·
               {{ props.output.width }}×{{ props.output.height }} @ {{ props.output.fps }}fps</span>
             </p>
           </div>

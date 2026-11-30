@@ -137,7 +137,7 @@ function onDrawerTouchEnd(event: TouchEvent) {
               :class="props.activeSection === 'duplicates' ? 'text-amber-400' : 'text-indigo-400'"
             />
             <h2 class="truncate text-xs font-semibold uppercase tracking-wider text-zinc-100">
-              {{ activeSectionMeta.title }}
+              Whole slideshow · {{ activeSectionMeta.title }}
             </h2>
             <span
               v-if="props.activeSection === 'transitions'"

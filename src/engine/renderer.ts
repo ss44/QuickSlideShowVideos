@@ -1,3 +1,4 @@
+import { drawSlideText } from './slideText'
 import { createRenderCanvas, getRenderContext, type RenderCanvas, type RenderContext } from './renderCanvas'
 import type {
   ColorLook,
@@ -589,6 +590,12 @@ export class SlideshowRenderer {
     targetCtx.fillStyle = CANVAS_BACKGROUND_COLOR
     targetCtx.fillRect(0, 0, canvasWidth, canvasHeight)
 
+    if (slide?.titleCard) {
+      drawSlideText(targetCtx, canvasWidth, canvasHeight, slide)
+      targetCtx.restore()
+      return
+    }
+
     if (!imageBitmap || !slide) {
       targetCtx.restore()
       return
@@ -657,6 +664,7 @@ export class SlideshowRenderer {
       slide.cropPosition ?? DEFAULT_SLIDE_CROP_POSITION,
     )
 
+    drawSlideText(targetCtx, canvasWidth, canvasHeight, slide)
     targetCtx.restore()
   }
 

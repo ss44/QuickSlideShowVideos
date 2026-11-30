@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import type {
   ProjectSaveProgress,
+  ProjectSavePayload,
   ProjectStorageRepository,
   RestoredProjectData,
   SavedProjectRecord,
@@ -34,35 +35,7 @@ export interface ProjectLibraryBindings {
   captureProjectSnapshot: (
     name: string,
     projectId?: string,
-  ) => {
-    projectId?: string
-    name: string
-    slides: SlideImage[]
-    music: {
-      sourceType: MusicConfig['sourceType']
-      assetId: string | null
-      name: string
-      url: string
-      mimeType: string
-      duration: number
-      loop: boolean
-      fadeIn: boolean
-      fadeOut: boolean
-      startOffset: number
-      volume: number
-      beatTimes: number[]
-    }
-    musicSourceBlob: Blob | null
-    settings: {
-      timing: TimingConfig
-      selectedTransitions: TransitionType[]
-      transitionOrder: TransitionOrderMode
-      effects: SmartEffectsConfig
-      output: OutputConfig
-      duplicateDetection: DuplicateDetectionConfig
-    }
-    totalDurationSeconds: number
-  }
+  ) => ProjectSavePayload
   restoreProject: (restored: RestoredProjectData) => Promise<void>
   onBeforeProjectRestore?: () => void
   repository?: ProjectStorageRepository
@@ -80,6 +53,60 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
   const repository = bindings.repository ?? projectStorageRepository
 
   const isStorageSupported = ref(repository.isSupported())
+  const recoveryDrafts = ref<SavedProjectSummary[]>([])
+  const draftError = ref('')
+  let draftId = newDraftId()
+  let draftTimer: ReturnType<typeof setTimeout> | undefined
+  let draftQueue = Promise.resolve()
+  let revision = 0
+  let draftPending = false
+
+  function newDraftId() {
+    return 'draft-' + (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2))
+  }
+
+  // Serialize draft manifests and media cleanup so a slower write cannot replace a newer edit.
+  function queueDraft(operation: () => Promise<unknown>) {
+    draftQueue = draftQueue.then(async () => {
+      await operation()
+      draftError.value = ''
+    }).catch(error => {
+      draftError.value = error instanceof Error ? error.message : 'Could not save recovery draft.'
+    })
+    return draftQueue
+  }
+
+  function flushDraft() {
+    clearTimeout(draftTimer)
+    if (!draftPending || !isStorageSupported.value) return
+    draftPending = false
+    const id = draftId
+    if (!bindings.slides.value.length) {
+      void queueDraft(async () => {
+        await repository.deleteProject(id)
+        const removed = recoveryDrafts.value.filter(draft => draft.id === id)
+        revokeCoverThumbnailUrls(removed)
+        recoveryDrafts.value = recoveryDrafts.value.filter(draft => draft.id !== id)
+      })
+      return
+    }
+    const payload = bindings.captureProjectSnapshot(activeProjectName.value || 'Untitled slideshow', id)
+    payload.isDraft = true
+    payload.sourceProjectId = activeProjectId.value ?? undefined
+    void queueDraft(() => repository.saveProject(payload))
+  }
+
+  function scheduleDraft() {
+    revision++
+    draftPending = true
+    clearTimeout(draftTimer)
+    draftTimer = setTimeout(flushDraft, 450)
+  }
+
+  function flushOnHide() {
+    if (document.hidden) flushDraft()
+  }
+
   const savedProjects = ref<SavedProjectSummary[]>([])
   const activeProjectId = ref<string | null>(null)
   const activeProjectName = ref<string>('')
@@ -143,7 +170,9 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
     try {
       const records = await repository.listProjectRecords()
       const previousSummaries = savedProjects.value
-      savedProjects.value = toProjectSummaries(records)
+      revokeCoverThumbnailUrls(recoveryDrafts.value)
+      recoveryDrafts.value = toProjectSummaries(records.filter(record => record.isDraft))
+      savedProjects.value = toProjectSummaries(records.filter(record => !record.isDraft))
       revokeCoverThumbnailUrls(previousSummaries)
       storageQuota.value = await repository.getStorageEstimate(records)
     } catch (err) {
@@ -181,6 +210,7 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
     }
 
     try {
+      const savedRevision = revision
       const targetProjectId = options.saveAsNew ? undefined : activeProjectId.value ?? undefined
       const payload = bindings.captureProjectSnapshot(options.name, targetProjectId)
       const savedRecord = await repository.saveProject(payload, (progress) => {
@@ -189,7 +219,15 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
 
       activeProjectId.value = savedRecord.id
       activeProjectName.value = savedRecord.name
-      hasUnsavedChanges.value = false
+      hasUnsavedChanges.value = savedRevision !== revision
+      if (!hasUnsavedChanges.value) {
+        clearTimeout(draftTimer)
+        draftPending = false
+        const savedDraftId = draftId
+        await queueDraft(() => repository.deleteProject(savedDraftId))
+      } else {
+        scheduleDraft()
+      }
       triggerSavedFeedback()
       await refreshProjectList()
       return true
@@ -226,14 +264,18 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
     storageError.value = null
 
     try {
+      flushDraft()
+      await draftQueue
       const restored = await repository.loadProject(projectId)
       suppressDirtyTracking = true
       try {
         bindings.onBeforeProjectRestore?.()
         await bindings.restoreProject(restored)
-        activeProjectId.value = restored.id
-        activeProjectName.value = restored.name
-        hasUnsavedChanges.value = false
+        draftId = restored.isDraft ? restored.id : newDraftId()
+        const source = savedProjects.value.find(project => project.id === restored.sourceProjectId)
+        activeProjectId.value = restored.isDraft ? source?.id ?? null : restored.id
+        activeProjectName.value = restored.isDraft ? source?.name ?? '' : restored.name
+        hasUnsavedChanges.value = Boolean(restored.isDraft)
       } finally {
         // Keep suppression through the microtask flush triggered by reactive updates during restore
         queueMicrotask(() => {
@@ -303,7 +345,7 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
       bindings.slides.value
         .map(
           (slide) =>
-            `${slide.id}:${slide.rotation}:${slide.cropPosition.offsetX.toFixed(4)}:${slide.cropPosition.offsetY.toFixed(4)}:${serializeSlideEffectOverrides(slide.effectOverrides)}`,
+            `${JSON.stringify([slide.id, slide.caption, slide.holdSeconds])}:${slide.rotation}:${slide.cropPosition.offsetX.toFixed(4)}:${slide.cropPosition.offsetY.toFixed(4)}:${serializeSlideEffectOverrides(slide.effectOverrides)}`,
         )
         .join(','),
       bindings.timing.slideDuration,
@@ -317,6 +359,7 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
       bindings.effects.beatSync,
       bindings.effects.colorLook,
       bindings.effects.vignette,
+      bindings.music.audioBuffer,
       bindings.music.sourceType,
       bindings.music.name,
       bindings.music.url,
@@ -336,6 +379,7 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
     ],
     () => {
       if (suppressDirtyTracking) return
+      scheduleDraft()
       if (bindings.slides.value.length === 0) {
         if (!activeProjectId.value) {
           hasUnsavedChanges.value = false
@@ -348,11 +392,20 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
     },
   )
 
+  watch(() => bindings.slides.value[0]?.thumbnailUrl, url => {
+    if (url && hasUnsavedChanges.value && !suppressDirtyTracking) scheduleDraft()
+  })
   onMounted(() => {
+    document.addEventListener('visibilitychange', flushOnHide)
+    window.addEventListener('pagehide', flushDraft)
     void refreshProjectList()
   })
 
   onBeforeUnmount(() => {
+    flushDraft()
+    document.removeEventListener('visibilitychange', flushOnHide)
+    window.removeEventListener('pagehide', flushDraft)
+    revokeCoverThumbnailUrls(recoveryDrafts.value)
     if (savedFeedbackTimeoutId !== null) {
       clearTimeout(savedFeedbackTimeoutId)
     }
@@ -361,6 +414,8 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
 
   return {
     isStorageSupported,
+    recoveryDrafts,
+    draftError,
     savedProjects,
     activeProjectId,
     activeProjectName,

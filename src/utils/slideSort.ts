@@ -50,6 +50,8 @@ function computeRandomizedSlides(slides: SlideImage[]): SlideImage[] {
 }
 
 const SLIDE_SORT_STRATEGIES: Record<SlideSortMode, SlideSortStrategy> = {
+  'taken-asc': slides => slides.slice().sort((a, b) => (a.takenAt ?? a.lastModified) - (b.takenAt ?? b.lastModified)),
+  'taken-desc': slides => slides.slice().sort((a, b) => (b.takenAt ?? b.lastModified) - (a.takenAt ?? a.lastModified)),
   name: (slides) => slides.slice().sort(compareSlidesByNaturalName),
   'date-asc': (slides) => slides.slice().sort(compareSlidesByDateAscending),
   'date-desc': (slides) => slides.slice().sort(compareSlidesByDateDescending),

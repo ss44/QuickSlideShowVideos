@@ -75,6 +75,7 @@ function toggleSection(sectionKey: SettingsSectionId) {
   <aside
     class="hidden h-full w-[300px] shrink-0 flex-col overflow-y-auto border-l border-zinc-800/80 bg-zinc-950 md:flex lg:w-[340px]"
   >
+    <h2 class="px-4 pt-3 text-sm font-medium text-indigo-300">Whole slideshow</h2>
     <div
       v-for="(section, index) in SETTINGS_SECTIONS"
       :key="section.id"

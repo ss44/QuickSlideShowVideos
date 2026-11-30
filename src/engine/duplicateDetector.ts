@@ -433,14 +433,22 @@ export function analyzeSlideDuplicates(
 
   // Tier 2: Perceptual similarity matches when threshold is below 100% (Exact Only)
   if (config.similarityThresholdPercent < DUPLICATE_THRESHOLD_MAX_PERCENT) {
-    for (let indexA = 0; indexA < slideCount; indexA++) {
+    // Byte-identical files have the same pixels. Compare one decoded representative
+    // per hash and let the exact-match unions carry the result to its copies.
+    const representedHashes = new Set<string>()
+    const decodedIndices = slides.flatMap((slide, index) => {
+      if (!slide.perceptualFingerprint || (slide.contentHash && representedHashes.has(slide.contentHash))) return []
+      if (slide.contentHash) representedHashes.add(slide.contentHash)
+      return [index]
+    })
+    for (let first = 0; first < decodedIndices.length; first++) {
+      const indexA = decodedIndices[first]
       const slideA = slides[indexA]
-      if (!slideA.perceptualFingerprint) continue
 
-      for (let indexB = indexA + 1; indexB < slideCount; indexB++) {
+      for (let second = first + 1; second < decodedIndices.length; second++) {
+        const indexB = decodedIndices[second]
         if (findRoot(indexA) === findRoot(indexB)) continue
         const slideB = slides[indexB]
-        if (!slideB.perceptualFingerprint) continue
 
         if (areSlidesPerceptuallySimilar(slideA, slideB, config.similarityThresholdPercent)) {
           unionSlides(indexA, indexB)

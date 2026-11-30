@@ -16,6 +16,10 @@ import type {
 export const PROJECT_SCHEMA_VERSION = 1
 
 export interface SavedSlideRecord {
+  caption?: string
+  holdSeconds?: number
+  titleCard?: boolean
+  takenAt?: number | null
   id: string
   name: string
   size: number
@@ -56,6 +60,8 @@ export interface SavedProjectSettings {
 }
 
 export interface SavedProjectRecord {
+  isDraft?: boolean
+  sourceProjectId?: string
   schemaVersion: number
   id: string
   name: string
@@ -86,6 +92,8 @@ export interface SavedProjectSummary {
 }
 
 export interface ProjectSavePayload {
+  isDraft?: boolean
+  sourceProjectId?: string
   projectId?: string
   name: string
   slides: SlideImage[]
@@ -106,6 +114,8 @@ export interface RestoredMusicEntry {
 }
 
 export interface RestoredProjectData {
+  isDraft?: boolean
+  sourceProjectId?: string
   id: string
   name: string
   settings: SavedProjectSettings

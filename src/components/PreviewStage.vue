@@ -31,7 +31,7 @@ import type {
   SmartEffectsConfig,
 } from '../types/slideshow'
 import type { SavedProjectSummary } from '../types/project'
-import { BitmapCache } from '../engine/imageCache'
+import { BitmapCache, thumbnailQueue } from '../engine/imageCache'
 import {
   describeSlideQualityIssues,
   formatQualityIssueBadgeLabel,
@@ -46,7 +46,7 @@ import {
 } from '../engine/renderer'
 import {
   describeSlideEffectOverrides,
-  formatSlideOverrideSummaryLabel,
+
   hasSlideEffectOverrides,
   resolveSlideEffects,
 } from '../engine/slideEffects'
@@ -78,6 +78,9 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  (e: 'cropStart'): void
+  (e: 'updateSlideText', id: string, text: string, beginEdit: boolean): void
+  (e: 'updateSlideHold', id: string, seconds?: number): void
   (e: 'update:currentTime', timeSeconds: number): void
   (e: 'update:isPlaying', playing: boolean): void
   (e: 'update:isMuted', muted: boolean): void
@@ -158,10 +161,15 @@ let clearSuppressedClickTimeoutId: ReturnType<typeof setTimeout> | null = null
  * Scales the preview canvas internal resolution to at most 960px on its longest side
  * so live preview maintains a smooth 60fps even when output is set to 4K UHD.
  */
+// During a large-album scrub, favor feedback at screen resolution and refine the
+// same frame once the playhead settles. Export always uses the full output size.
+const isScrubbingLargeAlbum = ref(false)
+let scrubSettledTimer: ReturnType<typeof setTimeout> | undefined
 const previewCanvasDimensions = computed(() => {
   const downscaleFactor = Math.min(
     1,
-    PREVIEW_MAX_RENDER_DIMENSION_PX / Math.max(props.output.width, props.output.height),
+    (isScrubbingLargeAlbum.value ? 480 : PREVIEW_MAX_RENDER_DIMENSION_PX) /
+      Math.max(props.output.width, props.output.height),
   )
   return {
     width: Math.max(2, Math.round((props.output.width * downscaleFactor) / 2) * 2),
@@ -245,19 +253,16 @@ const activeSlideHasEffectOverrides = computed(() =>
   hasSlideEffectOverrides(activeSlide.value?.effectOverrides),
 )
 
-const slideEffectsButtonLabel = computed(() =>
-  formatSlideOverrideSummaryLabel(activeSlide.value?.effectOverrides),
-)
-
 const slideEffectsButtonTitle = computed(() => {
+  if (activeSlide.value?.titleCard) return 'Edit title card'
   const overrideDescription = describeSlideEffectOverrides(activeSlide.value?.effectOverrides)
   return overrideDescription
     ? `Effects for this slide only — ${overrideDescription}`
-    : 'Override framing, motion, or look for this slide only'
+    : 'Edit this photo'
 })
 
 const activeSlideCoverGeometry = computed(() => {
-  if (!activeSlide.value || activeSlideEffects.value.fitMode !== 'cover') return null
+  if (!activeSlide.value || activeSlide.value.titleCard || activeSlideEffects.value.fitMode !== 'cover') return null
 
   const slide = activeSlide.value
   const hasMatchingBitmapSize =
@@ -336,7 +341,7 @@ async function renderFrameAtTime(timeSeconds: number) {
 
   const activeTimelineIndex = findSlideIndexAtTime(props.timeline, timeSeconds)
   await bitmapCache.ensureSlideWindowLoaded(props.slides, props.timeline, activeTimelineIndex, {
-    lookaheadCount: PREVIEW_LOOKAHEAD_SLIDE_COUNT,
+    lookaheadCount: isScrubbingLargeAlbum.value ? 0 : PREVIEW_LOOKAHEAD_SLIDE_COUNT,
     awaitActiveBitmaps: !props.isPlaying,
   })
 
@@ -497,6 +502,7 @@ function onCanvasPointerMove(event: PointerEvent) {
     )
     if (totalDragDistancePx < CROP_DRAG_THRESHOLD_PX) return
 
+    emit('cropStart')
     session.hasMovedPastThreshold = true
     isRepositioningCrop.value = true
     deltaClientX = event.clientX - session.startClientX
@@ -575,6 +581,7 @@ function resetActiveSlideCrop() {
 }
 
 function toggleSlideEffectsPanel() {
+  if (!isSlideEffectsPanelOpen.value) emit('update:isPlaying', false)
   isSlideEffectsPanelOpen.value = !isSlideEffectsPanelOpen.value
 }
 
@@ -632,6 +639,15 @@ function seekToTime(targetTimeSeconds: number) {
 }
 
 function onScrubberInput(event: Event) {
+  if (props.slides.length >= 100) {
+    thumbnailQueue.givePreviewPriority()
+    isScrubbingLargeAlbum.value = true
+    clearTimeout(scrubSettledTimer)
+    scrubSettledTimer = setTimeout(() => {
+      isScrubbingLargeAlbum.value = false
+      if (!props.isPlaying) void renderFrameAtTime(playbackClockSeconds)
+    }, 300)
+  }
   const targetTimeSeconds = Number((event.target as HTMLInputElement).value)
   seekToTime(targetTimeSeconds)
 }
@@ -688,14 +704,18 @@ watch(
 )
 
 watch(
-  () => [props.slides, props.timeline, props.effects, props.output.width, props.output.height],
+  () => [props.timeline, { ...props.effects }, props.output.width, props.output.height,
+    ...[props.activeSlideIndex - 1, props.activeSlideIndex].map(index => {
+      const slide = props.slides[index]
+      return [slide?.id, slide?.rotation, slide?.cropPosition, slide?.effectOverrides, slide?.caption]
+    })],
   () => {
     if (!props.isPlaying) {
       playbackClockSeconds = props.currentTime
       void renderFrameAtTime(props.currentTime)
     }
   },
-  { deep: true },
+  { flush: 'post' },
 )
 
 async function onDrop(event: DragEvent) {
@@ -758,6 +778,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(scrubSettledTimer)
   document.removeEventListener('fullscreenchange', syncFullscreenState)
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
   if (clearSuppressedClickTimeoutId !== null) {
@@ -1146,7 +1167,7 @@ defineExpose({ openFilePicker, clearBitmapCache })
                 @click="toggleSlideEffectsPanel"
               >
                 <SlidersHorizontal class="h-3.5 w-3.5 shrink-0" />
-                <span class="hidden max-w-[7.5rem] truncate sm:inline">{{ slideEffectsButtonLabel }}</span>
+                <span class="max-w-[7.5rem] truncate">{{ activeSlide?.titleCard ? 'Title card' : 'This photo' }}</span>
                 <span
                   v-if="activeSlideHasEffectOverrides"
                   class="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400 sm:hidden"
@@ -1157,6 +1178,13 @@ defineExpose({ openFilePicker, clearBitmapCache })
               <SlideEffectsPopover
                 v-if="isSlideEffectsPanelOpen && activeSlide"
                 class="absolute right-0 bottom-full z-30 mb-2"
+                :key="activeSlide.id"
+                :crop-adjusted="hasCustomCropPosition(activeSlide.cropPosition)"
+                @center-crop="resetActiveSlideCrop"
+                :caption="activeSlide.caption" :hold-seconds="activeSlide.holdSeconds" :title-card="activeSlide.titleCard"
+                :duration="props.timeline.slides[props.activeSlideIndex]?.duration ?? 0"
+                @text="(text, beginEdit) => emit('updateSlideText', activeSlide!.id, text, beginEdit)"
+                @hold="emit('updateSlideHold', activeSlide!.id, $event)"
                 :overrides="activeSlide.effectOverrides"
                 :global-effects="props.effects"
                 :slide-number="props.activeSlideIndex + 1"
@@ -1168,7 +1196,7 @@ defineExpose({ openFilePicker, clearBitmapCache })
             </div>
 
             <div class="text-right text-[11px] whitespace-nowrap tabular-nums text-zinc-500">
-              {{ props.timeline.effectiveSlideDuration.toFixed(1) }}s<span class="hidden sm:inline">
+              {{ (props.timeline.slides[props.activeSlideIndex]?.duration ?? 0).toFixed(1) }}s<span class="hidden sm:inline">
                 /</span
               ><span class="sm:hidden">/</span>slide
             </div>

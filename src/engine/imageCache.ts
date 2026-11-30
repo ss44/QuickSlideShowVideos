@@ -51,6 +51,15 @@ export async function decodeOrientedImageBitmap(file: Blob): Promise<ImageBitmap
 class ThumbnailQueue {
   private pendingJobs: ThumbnailGenerationJob[] = []
   private activeWorkerCount = 0
+  private resumeTimer: ReturnType<typeof setTimeout> | undefined
+
+  givePreviewPriority() {
+    clearTimeout(this.resumeTimer)
+    this.resumeTimer = setTimeout(() => {
+      this.resumeTimer = undefined
+      this.processNextJobs()
+    }, 250)
+  }
 
   enqueue(
     slide: SlideImage,
@@ -62,10 +71,13 @@ class ThumbnailQueue {
   }
 
   clear() {
+    clearTimeout(this.resumeTimer)
+    this.resumeTimer = undefined
     this.pendingJobs = []
   }
 
   private processNextJobs() {
+    if (this.resumeTimer !== undefined) return
     while (this.activeWorkerCount < THUMBNAIL_MAX_CONCURRENCY && this.pendingJobs.length > 0) {
       const nextJob = this.pendingJobs.shift()!
       this.activeWorkerCount++

@@ -36,7 +36,7 @@ export interface SlideEffectOverrides {
   vignette?: boolean
 }
 
-export type SlideSortMode = 'name' | 'date-asc' | 'date-desc' | 'reverse' | 'random'
+export type SlideSortMode = 'taken-asc' | 'taken-desc' | 'name' | 'date-asc' | 'date-desc' | 'reverse' | 'random'
 
 export interface LabeledOption<T extends string | number> {
   id: T
@@ -82,8 +82,10 @@ export const COLOR_LOOK_OPTIONS: ColorLookOption[] = [
 
 export const SLIDE_SORT_OPTIONS: LabeledOption<SlideSortMode>[] = [
   { id: 'name', label: 'Filename (A–Z)' },
-  { id: 'date-asc', label: 'Date (Oldest first)' },
-  { id: 'date-desc', label: 'Date (Newest first)' },
+  { id: 'taken-asc', label: 'Date taken (oldest first)' },
+  { id: 'taken-desc', label: 'Date taken (newest first)' },
+  { id: 'date-asc', label: 'File modified (Oldest first)' },
+  { id: 'date-desc', label: 'File modified (Newest first)' },
   { id: 'reverse', label: 'Reverse Order' },
   { id: 'random', label: 'Random' },
 ]
@@ -127,6 +129,10 @@ export interface ImageQualityAnalysis {
 }
 
 export interface SlideImage {
+  caption?: string
+  holdSeconds?: number
+  titleCard?: boolean
+  takenAt?: number | null
   id: string
   file: File
   name: string

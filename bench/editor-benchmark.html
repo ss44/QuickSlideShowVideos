@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>500-photo editor benchmark</title>
+<style>
+  body { margin: 0; font: 14px system-ui; background: #18181b; color: white }
+  header { display: flex; align-items: center; gap: 1rem; padding: .5rem }
+  iframe { width: 100%; height: calc(100dvh - 4rem); border: 0 }
+</style>
+<header><button id="start" disabled>Run 500-photo import</button><output>Loading editor…</output></header>
+<iframe src="/" title="Benchmark editor"></iframe>
+<script type="module" src="./editorBenchmark.ts"></script>
+</html>

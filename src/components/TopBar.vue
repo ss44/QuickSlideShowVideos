@@ -86,7 +86,7 @@ const emit = defineEmits<{
         class="hidden items-center gap-1 border-l border-zinc-800 pl-2 text-[11px] whitespace-nowrap text-zinc-400 sm:inline-flex"
       >
         <span class="font-medium text-zinc-200">{{ props.slideCount }}</span>
-        <span>{{ props.slideCount === 1 ? 'photo' : 'photos' }}</span>
+        <span>{{ props.slideCount === 1 ? 'slide' : 'slides' }}</span>
       </span>
     </div>
 
@@ -94,10 +94,10 @@ const emit = defineEmits<{
     <div
       class="order-2 mx-auto hidden items-center gap-4 rounded-full border border-zinc-800 bg-zinc-900/80 px-4 py-1.5 text-xs text-zinc-300 lg:flex"
     >
-      <div class="flex items-center gap-1.5" title="Total photos">
+      <div class="flex items-center gap-1.5" title="Total slides">
         <Images class="h-3.5 w-3.5 text-zinc-400" />
         <span class="font-medium text-zinc-100">{{ props.slideCount }}</span>
-        <span class="text-zinc-500">{{ props.slideCount === 1 ? 'photo' : 'photos' }}</span>
+        <span class="text-zinc-500">{{ props.slideCount === 1 ? 'slide' : 'slides' }}</span>
       </div>
 
       <span class="h-3 w-px bg-zinc-800" />
