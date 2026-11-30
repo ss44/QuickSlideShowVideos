@@ -18,6 +18,15 @@ A fast, **100% In Browser Slide Show Maker** built with Vue 3, TypeScript, Canva
 | :---: | :---: |
 | ![Smart Framing and Music](docs/screenshots/smart-framing-music.png) | ![Export Ready](docs/screenshots/export-ready.png) |
 
+## Editing and recovery
+
+- Open **This photo** to frame a photo, add a caption, or set its duration. A fixed hold survives beat snapping. Match Music Length reserves fixed holds and distributes the remaining time, with a minimum of 0.4 seconds per flexible slide.
+- Open **Arrange** to move the selected slide to a numbered position, add an opening or closing title, or sort photos. Date taken reads capture metadata locally and falls back to file modification time. Photo ZIPs contain the source photos in sequence. Captions and titles appear in video exports.
+- Use **Undo** and **Redo** or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z for slide edits. Local drafts also recover photo order, text, music, and project settings after reload. Select **Resume draft** to continue, or save a named project.
+- The editor checks video and soundtrack encoding support for the chosen output settings. When soundtrack encoding is unavailable, select a supported format or explicitly export without music.
+
+For a repeatable large-album check, open `/bench/editor-benchmark.html` on the development server in a fresh browser profile. It imports 500 synthetic 2048 × 1536 JPEG files and measures first preview, scrub and grid interaction latency, and mounted cards.
+
 ## Quick Start
 
 Requires **Node.js 20+** and a modern browser with WebCodecs (Chrome, Edge, Safari 16.4+, Firefox 130+).

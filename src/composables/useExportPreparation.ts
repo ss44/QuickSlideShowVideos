@@ -17,6 +17,8 @@ function videoSnapshot(inputs: VideoRenderInputs): VideoRenderInputs {
       id: slide.id,
       file: slide.file,
       rotation: slide.rotation,
+      caption: slide.caption,
+      titleCard: slide.titleCard,
       cropPosition: { ...slide.cropPosition },
       effectOverrides: { ...slide.effectOverrides },
       thumbnailUrl: null,
@@ -139,11 +141,11 @@ export function useExportPreparation(readInputs: () => VideoRenderInputs, playin
       discard()
       return
     }
-    next.slides.forEach(({ rotation, cropPosition, effectOverrides }, slideIndex) => {
+    next.slides.forEach(({ rotation, cropPosition, effectOverrides, caption }, slideIndex) => {
       const old = previous.slides[slideIndex]
-      if (rotation !== old.rotation || JSON.stringify(cropPosition) !== JSON.stringify(old.cropPosition) ||
+      if (caption !== old.caption || rotation !== old.rotation || JSON.stringify(cropPosition) !== JSON.stringify(old.cropPosition) ||
           JSON.stringify(effectOverrides) !== JSON.stringify(old.effectOverrides)) {
-        send({ type: 'edit', slideIndex, appearance: { rotation, cropPosition, effectOverrides } })
+        send({ type: 'edit', slideIndex, appearance: { rotation, cropPosition, effectOverrides, caption } })
       }
     })
     workerInputs = next

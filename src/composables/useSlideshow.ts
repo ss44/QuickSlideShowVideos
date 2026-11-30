@@ -1,4 +1,4 @@
-import { computed, markRaw, reactive, ref, watch } from 'vue'
+import { computed, markRaw, reactive, ref, shallowRef, watch } from 'vue'
 import type {
   DuplicateDetectionConfig,
   MusicConfig,
@@ -50,17 +50,18 @@ import {
 } from '../utils/fileDrop'
 import { computeSortedSlides } from '../utils/slideSort'
 
+const MAX_UNDO_STEPS = 30
 const REJECTED_FILES_NOTICE_DURATION_MS = 7000
 
 let slideIdSequence = 1
 let musicAssetIdSequence = 1
 
 function generateUniqueSlideId(): string {
-  return `slide-${Date.now().toString(36)}-${slideIdSequence++}`
+  return globalThis.crypto?.randomUUID?.() ?? `slide-${Date.now().toString(36)}-${slideIdSequence++}`
 }
 
 function generateUniqueMusicAssetId(): string {
-  return `music-${Date.now().toString(36)}-${musicAssetIdSequence++}`
+  return globalThis.crypto?.randomUUID?.() ?? `music-${Date.now().toString(36)}-${musicAssetIdSequence++}`
 }
 
 const VALID_TRANSITION_IDS = new Set<TransitionType>(
@@ -89,6 +90,7 @@ function createSlideImageFromFile(file: File): SlideImage {
 function revokeSlideThumbnail(slide: SlideImage) {
   if (slide.thumbnailUrl) {
     URL.revokeObjectURL(slide.thumbnailUrl)
+    slide.thumbnailUrl = null
   }
 }
 
@@ -98,8 +100,16 @@ function extractTrackNameFromUrl(url: string): string {
   return decodeURIComponent(rawFilename).split('?')[0]
 }
 
-export function useSlideshow() {
+interface ProjectIdentity {
+  id: string | null
+  name: string
+}
+export function useSlideshow(project?: {
+  current(): ProjectIdentity
+  restore(identity: ProjectIdentity): void
+}) {
   const slides = ref<SlideImage[]>([])
+  const slidesById = computed(() => new Map(slides.value.map(slide => [slide.id, slide])))
   const currentTime = ref(0)
   const isPlaying = ref(false)
   const isMuted = ref(false)
@@ -202,10 +212,83 @@ export function useSlideshow() {
   )
 
   const duplicateAnalysis = computed(() =>
-    analyzeSlideDuplicates(slides.value, duplicateDetection),
+    analyzeSlideDuplicates(slides.value.filter(slide => !slide.titleCard), duplicateDetection),
   )
 
-  const qualityAnalysis = computed(() => analyzeSlidesQuality(slides.value, output, effects))
+  const qualityAnalysis = computed(() => analyzeSlidesQuality(slides.value.filter(slide => !slide.titleCard), output, effects))
+
+  // Keep file references shared. Only the editable fields and sequence are versioned.
+  function captureEdit(includeProject = false) {
+    return {
+      project: includeProject ? project?.current() : undefined,
+      selectedId: slides.value[activeSlideIndex.value]?.id,
+      entries: slides.value.map(slide => ({
+        slide,
+        fields: {
+          rotation: slide.rotation,
+          cropPosition: slide.cropPosition,
+          effectOverrides: slide.effectOverrides,
+          holdSeconds: slide.holdSeconds,
+          caption: slide.caption,
+        },
+      })),
+    }
+  }
+  type Edit = ReturnType<typeof captureEdit>
+  const undoStack = shallowRef<Edit[]>([])
+  const redoStack = shallowRef<Edit[]>([])
+  function rememberEdit(includeProject = false) {
+    undoStack.value = [...undoStack.value.slice(1 - MAX_UNDO_STEPS), captureEdit(includeProject)]
+    redoStack.value = []
+  }
+
+  function applyHistory(source: typeof undoStack, destination: typeof redoStack) {
+    const entry = source.value.at(-1)
+    if (!entry) return
+    destination.value = [...destination.value, captureEdit(Boolean(entry.project))]
+    source.value = source.value.slice(0, -1)
+    const restoredIds = new Set(entry.entries.map(({ slide }) => slide.id))
+    for (const slide of slides.value) {
+      if (!restoredIds.has(slide.id)) revokeSlideThumbnail(slide)
+    }
+    isPlaying.value = false
+    if (entry.project) project?.restore(entry.project)
+    slides.value = entry.entries.map(({ slide, fields }) => Object.assign(slide, fields))
+    enqueueThumbnailsForSlides(slides.value.filter(slide => !slide.thumbnailUrl))
+    scheduleDuplicateDetectionForSlides()
+    jumpToSlide(Math.max(0, slides.value.findIndex(slide => slide.id === entry.selectedId)))
+    clampPlaybackStateAfterRemoval()
+  }
+
+  function updateSlideText(slideId: string, caption: string, beginEdit: boolean) {
+    const slide = slidesById.value.get(slideId)
+    if (!slide || caption === slide.caption) return
+    if (beginEdit) rememberEdit()
+    slide.caption = caption.slice(0, 160)
+  }
+
+  function updateSlideHold(slideId: string, seconds?: number) {
+    const slide = slidesById.value.get(slideId)
+    if (!slide || (seconds !== undefined && (!Number.isFinite(seconds) || seconds < 0.4 || seconds > 600))) return
+    rememberEdit()
+    slide.holdSeconds = seconds
+    jumpToSlide(slides.value.indexOf(slide))
+  }
+
+  function addTitleCard(position: 'opening' | 'closing', title: string) {
+    if (!title.trim()) return
+    // A small PNG keeps title slides compatible with the file-backed bitmap and project stores.
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), char => char.charCodeAt(0))
+    const card = createSlideImageFromFile(new File([bytes], position + ' title.png', { type: 'image/png' }))
+    card.titleCard = true
+    card.caption = title.trim().slice(0, 160)
+    rememberEdit()
+    slides.value = position === 'opening' ? [card, ...slides.value] : [...slides.value, card]
+    enqueueThumbnailsForSlides([card])
+    jumpToSlide(position === 'opening' ? 0 : slides.value.length - 1)
+  }
 
   function clampPlaybackStateAfterRemoval() {
     if (currentTime.value > timeline.value.totalDuration) {
@@ -217,16 +300,31 @@ export function useSlideshow() {
     }
   }
 
+  const pendingMetadata: Array<() => void> = []
+  function publishMetadata(update: () => void) {
+    if (slides.value.length < 100) {
+      update()
+      return
+    }
+    // Coalesce independently completing hashes and thumbnails into one reactive render.
+    pendingMetadata.push(update)
+    if (pendingMetadata.length === 1) {
+      setTimeout(() => {
+        for (const publish of pendingMetadata.splice(0)) publish()
+      }, 100)
+    }
+  }
+
   function scheduleDuplicateDetectionForSlides() {
     if (!duplicateDetection.enabled) return
-    const slidesNeedingHash = findSlidesRequiringHash(slides.value)
+    const slidesNeedingHash = findSlidesRequiringHash(slides.value.filter(slide => !slide.titleCard))
     for (const candidateSlide of slidesNeedingHash) {
-      contentHashQueue.enqueue(candidateSlide, (contentHash) => {
-        const targetSlide = slides.value.find((item) => item.id === candidateSlide.id)
+      contentHashQueue.enqueue(candidateSlide, (contentHash) => publishMetadata(() => {
+        const targetSlide = slidesById.value.get(candidateSlide.id)
         if (targetSlide) {
           targetSlide.contentHash = contentHash
         }
-      })
+      }))
     }
   }
 
@@ -249,9 +347,10 @@ export function useSlideshow() {
           naturalHeight,
           perceptualFingerprint,
           sharpnessScore,
-        ) => {
-          const targetSlide = slides.value.find((item) => item.id === slide.id)
+        ) => publishMetadata(() => {
+          const targetSlide = slidesById.value.get(slide.id)
           if (targetSlide) {
+            revokeSlideThumbnail(targetSlide)
             targetSlide.thumbnailUrl = thumbnailBlobUrl
             targetSlide.width = naturalWidth
             targetSlide.height = naturalHeight
@@ -263,13 +362,13 @@ export function useSlideshow() {
             // Slide was removed before its asynchronous thumbnail completed
             URL.revokeObjectURL(thumbnailBlobUrl)
           }
-        },
+        }),
         () => {
           // Reject files the browser cannot decode (e.g. corrupt files or renamed RAW images)
           // so they never persist as broken thumbnails or black video frames.
-          const failedSlide = slides.value.find((item) => item.id === slide.id)
+          const failedSlide = slidesById.value.get(slide.id)
           if (failedSlide) {
-            removeSlide(failedSlide.id)
+            removeSlide(failedSlide.id, false)
             reportRejectedFiles([failedSlide.file])
           }
         },
@@ -284,21 +383,26 @@ export function useSlideshow() {
     }
     if (supportedFiles.length === 0) return
 
+    rememberEdit()
     const newSlides = supportedFiles.map(createSlideImageFromFile)
     slides.value = [...slides.value, ...newSlides]
 
     scheduleDuplicateDetectionForSlides()
+    if (newSlides.length >= 100) thumbnailQueue.givePreviewPriority()
     enqueueThumbnailsForSlides(newSlides)
   }
 
-  function removeSlide(slideId: string) {
+  function removeSlide(slideId: string, recordHistory = true) {
     const indexToRemove = slides.value.findIndex((slide) => slide.id === slideId)
     if (indexToRemove === -1) return
 
+    if (recordHistory) rememberEdit()
     revokeSlideThumbnail(slides.value[indexToRemove])
+    const selectedId = slides.value[activeSlideIndex.value]?.id
     const updatedSlides = slides.value.slice()
     updatedSlides.splice(indexToRemove, 1)
     slides.value = updatedSlides
+    jumpToSlide(slides.value.findIndex(slide => slide.id === selectedId))
 
     clampPlaybackStateAfterRemoval()
   }
@@ -307,6 +411,8 @@ export function useSlideshow() {
     const removableIds = duplicateAnalysis.value.removableDuplicateIds
     if (removableIds.size === 0) return
 
+    rememberEdit()
+    const selectedId = slides.value[activeSlideIndex.value]?.id
     const remainingSlides: SlideImage[] = []
     for (const slide of slides.value) {
       if (removableIds.has(slide.id)) {
@@ -317,18 +423,20 @@ export function useSlideshow() {
     }
 
     slides.value = remainingSlides
+    jumpToSlide(slides.value.findIndex(slide => slide.id === selectedId))
     clampPlaybackStateAfterRemoval()
   }
 
   function rotateSlide(slideId: string) {
-    const targetSlide = slides.value.find((slide) => slide.id === slideId)
+    const targetSlide = slidesById.value.get(slideId)
     if (!targetSlide) return
+    rememberEdit()
     targetSlide.rotation = (((targetSlide.rotation || 0) + 90) % 360) as SlideRotationDegrees
     targetSlide.cropPosition = { offsetX: 0, offsetY: 0 }
   }
 
   function setSlideCropPosition(slideId: string, cropPosition: SlideCropPosition) {
-    const targetSlide = slides.value.find((slide) => slide.id === slideId)
+    const targetSlide = slidesById.value.get(slideId)
     if (!targetSlide) return
     targetSlide.cropPosition = {
       offsetX: clampCropOffset(cropPosition.offsetX),
@@ -337,6 +445,7 @@ export function useSlideshow() {
   }
 
   function resetSlideCropPosition(slideId: string) {
+    rememberEdit()
     setSlideCropPosition(slideId, { offsetX: 0, offsetY: 0 })
   }
 
@@ -344,8 +453,9 @@ export function useSlideshow() {
    * Replaces a single slide's effect overrides without touching the global sequence settings.
    */
   function setSlideEffectOverrides(slideId: string, overrides: SlideEffectOverrides) {
-    const targetSlide = slides.value.find((slide) => slide.id === slideId)
+    const targetSlide = slidesById.value.get(slideId)
     if (!targetSlide) return
+    rememberEdit()
     targetSlide.effectOverrides = sanitizeSlideEffectOverrides(overrides)
   }
 
@@ -362,17 +472,53 @@ export function useSlideshow() {
       toIndex >= slides.value.length
     if (isOutOfBounds) return
 
+    rememberEdit()
     const reordered = slides.value.slice()
     const [movedSlide] = reordered.splice(fromIndex, 1)
     reordered.splice(toIndex, 0, movedSlide)
     slides.value = reordered
+    jumpToSlide(toIndex)
   }
 
-  function sortSlides(sortMode: SlideSortMode) {
-    slides.value = computeSortedSlides(slides.value, sortMode)
+  let sortRequest = 0
+  const sortingDates = ref(false)
+  async function sortSlides(sortMode: SlideSortMode) {
+    const request = ++sortRequest
+    const sequence = slides.value
+    sortingDates.value = false
+    if (sortMode.startsWith('taken-')) {
+      sortingDates.value = true
+      try {
+        const { parse } = await import('exifr')
+        const pending = sequence.filter(slide => !slide.titleCard && slide.takenAt === undefined)
+        async function readDates() {
+          while (request === sortRequest && slides.value === sequence && pending.length) {
+            const slide = pending.pop()!
+            try {
+              const tags = await parse(slide.file, ['DateTimeOriginal'])
+              const timestamp = tags?.DateTimeOriginal?.getTime?.()
+              slide.takenAt = Number.isFinite(timestamp) ? timestamp : null
+            } catch {
+              slide.takenAt = null
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: 4 }, readDates))
+      } finally {
+        if (request === sortRequest) sortingDates.value = false
+      }
+    }
+    if (request !== sortRequest || sequence !== slides.value) return
+    const selectedId = sequence[activeSlideIndex.value]?.id
+    rememberEdit()
+    const sorted = computeSortedSlides(sequence.filter(slide => !slide.titleCard), sortMode)
+    let photoIndex = 0
+    slides.value = sequence.map(slide => slide.titleCard ? slide : sorted[photoIndex++])
+    jumpToSlide(slides.value.findIndex(slide => slide.id === selectedId))
   }
 
-  function clearAllSlides() {
+  function clearAllSlides(recordHistory = true) {
+    if (recordHistory) rememberEdit(true)
     isPlaying.value = false
     currentTime.value = 0
     dismissRejectedFilesNotice()
@@ -539,7 +685,7 @@ export function useSlideshow() {
     return {
       projectId,
       name,
-      slides: slides.value,
+      slides: slides.value.map(slide => ({ ...slide })),
       music: savedMusic,
       musicSourceBlob: music.sourceType !== 'none' ? musicSourceBlob : null,
       settings,
@@ -548,7 +694,9 @@ export function useSlideshow() {
   }
 
   async function restoreProject(restored: RestoredProjectData): Promise<void> {
-    clearAllSlides()
+    clearAllSlides(false)
+    undoStack.value = []
+    redoStack.value = []
     resetMusicState()
 
     const { settings } = restored
@@ -605,6 +753,10 @@ export function useSlideshow() {
 
     const restoredSlides: SlideImage[] = restored.slides.map(({ record, file }) => ({
       id: record.id,
+      caption: record.caption,
+      holdSeconds: record.holdSeconds,
+      titleCard: record.titleCard,
+      takenAt: record.takenAt,
       file,
       name: record.name,
       size: record.size || file.size,
@@ -706,6 +858,15 @@ export function useSlideshow() {
     duplicateAnalysis,
     qualityAnalysis,
     addFiles,
+    rememberEdit,
+    updateSlideText,
+    updateSlideHold,
+    addTitleCard,
+    sortingDates,
+    canUndo: computed(() => undoStack.value.length > 0),
+    canRedo: computed(() => redoStack.value.length > 0),
+    undo: () => applyHistory(undoStack, redoStack),
+    redo: () => applyHistory(redoStack, undoStack),
     dismissRejectedFilesNotice,
     removeSlide,
     removeDuplicateSlides,

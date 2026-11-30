@@ -600,6 +600,15 @@ function videoDimensions(output: OutputConfig, timeline: ComputedTimeline) {
   }
 }
 
+export async function probeExportSupport(output: OutputConfig, withMusic: boolean) {
+  const video = isWebCodecsSupported() && await selectSupportedVideoCodec(
+    output.format, output.width - output.width % 2, output.height - output.height % 2,
+    output.fps, getVideoBitrate(output),
+  ).then(() => true, () => false)
+  const audio = !withMusic || Boolean(await selectSupportedAudioCodec(output.format, EXPORT_AUDIO_SAMPLE_RATE_HZ))
+  return { video, audio }
+}
+
 export function selectExportVideoCodec({ output, timeline }: VideoRenderInputs) {
   const { width, height, bitrate } = videoDimensions(output, timeline)
   return selectSupportedVideoCodec(output.format, width, height, output.fps, bitrate)
@@ -647,6 +656,10 @@ export async function exportSlideshowVideo(params: {
   const audioCodec = hasMusicBuffer
     ? await selectSupportedAudioCodec(output.format, EXPORT_AUDIO_SAMPLE_RATE_HZ)
     : null
+
+  if (hasMusicBuffer && !audioCodec) {
+    throw new Error('The selected format cannot include your soundtrack on this device.')
+  }
 
   let renderedAudio: AudioBuffer | null = null
   if (hasMusicBuffer && audioCodec) {

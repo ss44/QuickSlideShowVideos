@@ -51,18 +51,20 @@ function seededUnitRandom(seed: number): number {
  * or by dividing the playable music length evenly across all slides.
  */
 function resolveBaseSlideDurationSeconds(
-  slideCount: number,
+  slides: SlideImage[],
   timing: TimingConfig,
   music: MusicConfig,
 ): number {
   const manualDurationSeconds = Math.max(MIN_SLIDE_DURATION_SECONDS, timing.slideDuration)
   const hasLoadedAudio = Boolean(music.audioBuffer && music.duration > 0)
-  if (!timing.matchMusicLength || !hasLoadedAudio || slideCount === 0) {
+  if (!timing.matchMusicLength || !hasLoadedAudio) {
     return manualDurationSeconds
   }
 
-  const playableMusicDurationSeconds = Math.max(1, music.duration - music.startOffset)
-  return Math.max(MIN_SLIDE_DURATION_SECONDS, playableMusicDurationSeconds / slideCount)
+  const fixedSeconds = slides.reduce((sum, slide) => sum + (slide.holdSeconds ?? 0), 0)
+  const inheritedCount = slides.filter(slide => slide.holdSeconds === undefined).length
+  const playableMusicDurationSeconds = Math.max(0, music.duration - music.startOffset)
+  return Math.max(MIN_SLIDE_DURATION_SECONDS, (playableMusicDurationSeconds - fixedSeconds) / Math.max(1, inheritedCount))
 }
 
 /**
@@ -92,79 +94,50 @@ function expandBeatTimestampsAcrossTimeline(
   return expandedBeats
 }
 
-/**
- * Attempts to snap each slide transition start time to the nearest detected musical beat
- * within `[0.65x, 1.85x]` of `baseSlideDurationSeconds`.
- */
-function computeBeatSnappedStartTimes(
-  slideCount: number,
-  baseSlideDurationSeconds: number,
+/** Reserve fixed holds first. The remaining music budget is redistributed after each
+ * snapped cut, so the final flexible slide can absorb any rounding or beat offset. */
+function computeSlideBoundaries(
+  slides: SlideImage[],
+  baseSeconds: number,
   music: MusicConfig,
-): number[] | null {
-  if (!music.audioBuffer || music.beatTimes.length < 2) {
-    return null
-  }
-
-  const estimatedHorizonSeconds = slideCount * baseSlideDurationSeconds * 2 + 10
-  const candidateBeats = expandBeatTimestampsAcrossTimeline(music, estimatedHorizonSeconds)
-  if (candidateBeats.length < 2) {
-    return null
-  }
-
-  const startTimes: number[] = [0]
-  let currentCutTimeSeconds = 0
-  let beatSearchCursor = 0
-  const minAllowedGapSeconds = Math.max(
-    0.45,
-    baseSlideDurationSeconds * BEAT_SNAP_MIN_DURATION_RATIO,
-  )
-  const maxAllowedGapSeconds = baseSlideDurationSeconds * BEAT_SNAP_MAX_DURATION_RATIO
-
-  for (let slideIndex = 1; slideIndex < slideCount; slideIndex++) {
-    const idealNextCutSeconds = currentCutTimeSeconds + baseSlideDurationSeconds
-
-    // Advance cursor past beats that would make the current slide too short
-    while (
-      beatSearchCursor < candidateBeats.length &&
-      candidateBeats[beatSearchCursor] < currentCutTimeSeconds + minAllowedGapSeconds
-    ) {
-      beatSearchCursor++
-    }
-
-    if (beatSearchCursor < candidateBeats.length) {
-      // Find the beat closest to idealNextCutSeconds
-      let closestBeatIndex = beatSearchCursor
-      while (
-        closestBeatIndex + 1 < candidateBeats.length &&
-        Math.abs(candidateBeats[closestBeatIndex + 1] - idealNextCutSeconds) <
-          Math.abs(candidateBeats[closestBeatIndex] - idealNextCutSeconds)
-      ) {
-        closestBeatIndex++
+  beatSync: boolean,
+  matchMusicLength: boolean,
+) {
+  const flexibleCount = slides.filter(slide => slide.holdSeconds === undefined).length
+  const totalSeconds = slides.reduce((sum, slide) => sum + (slide.holdSeconds ?? baseSeconds), 0)
+  const beats = beatSync && music.audioBuffer && music.beatTimes.length >= 2 && flexibleCount > 0
+    ? expandBeatTimestampsAcrossTimeline(music, totalSeconds * 2 + 10)
+    : []
+  let remainingFlexible = flexibleCount
+  let remainingBudget = flexibleCount * baseSeconds
+  let beatIndex = 0
+  let cursor = 0
+  let beatSnapped = false
+  const boundaries = [0]
+  for (const [index, slide] of slides.entries()) {
+    let duration = slide.holdSeconds
+    if (duration === undefined) {
+      const target = matchMusicLength ? remainingBudget / remainingFlexible : baseSeconds
+      duration = target
+      const minimum = Math.max(0.45, target * BEAT_SNAP_MIN_DURATION_RATIO)
+      const maximum = Math.min(target * BEAT_SNAP_MAX_DURATION_RATIO,
+        matchMusicLength ? remainingBudget - (remainingFlexible - 1) * MIN_SLIDE_DURATION_SECONDS : Infinity)
+      if (index + 1 < slides.length && (!matchMusicLength || remainingFlexible > 1)) {
+        while (beatIndex < beats.length && beats[beatIndex] < cursor + minimum) beatIndex++
+        while (beatIndex + 1 < beats.length && beats[beatIndex + 1] <= cursor + maximum &&
+          Math.abs(beats[beatIndex + 1] - cursor - target) < Math.abs(beats[beatIndex] - cursor - target)) beatIndex++
+        if (beatIndex < beats.length && beats[beatIndex] <= cursor + maximum) {
+          duration = beats[beatIndex++] - cursor
+          beatSnapped = true
+        }
       }
-
-      const gapToCandidateBeat = candidateBeats[closestBeatIndex] - currentCutTimeSeconds
-      if (gapToCandidateBeat <= maxAllowedGapSeconds) {
-        currentCutTimeSeconds = candidateBeats[closestBeatIndex]
-        beatSearchCursor = closestBeatIndex + 1
-      } else {
-        currentCutTimeSeconds = idealNextCutSeconds
-      }
-    } else {
-      currentCutTimeSeconds = idealNextCutSeconds
+      remainingFlexible--
+      remainingBudget -= duration
     }
-
-    startTimes.push(currentCutTimeSeconds)
+    cursor += duration
+    boundaries.push(cursor)
   }
-
-  return startTimes
-}
-
-function computeUniformStartTimes(slideCount: number, baseSlideDurationSeconds: number): number[] {
-  const startTimes: number[] = []
-  for (let slideIndex = 0; slideIndex < slideCount; slideIndex++) {
-    startTimes.push(slideIndex * baseSlideDurationSeconds)
-  }
-  return startTimes
+  return { boundaries, beatSnapped }
 }
 
 function selectTransitionForSlide(
@@ -202,24 +175,16 @@ export function computeTimeline(
 
   const activeTransitions: TransitionType[] =
     selectedTransitions.length > 0 ? selectedTransitions : ['cut']
-  const baseSlideDurationSeconds = resolveBaseSlideDurationSeconds(slides.length, timing, music)
+  const baseSlideDurationSeconds = resolveBaseSlideDurationSeconds(slides, timing, music)
   const requestedTransitionDurationSeconds = Math.max(0, timing.transitionDuration)
 
-  const beatSnappedStartTimes = beatSyncEnabled
-    ? computeBeatSnappedStartTimes(slides.length, baseSlideDurationSeconds, music)
-    : null
-
-  const slideStartTimes =
-    beatSnappedStartTimes ?? computeUniformStartTimes(slides.length, baseSlideDurationSeconds)
-  const isBeatSnapped = beatSnappedStartTimes !== null
-
+  const { boundaries, beatSnapped } = computeSlideBoundaries(
+    slides, baseSlideDurationSeconds, music, beatSyncEnabled, Boolean(timing.matchMusicLength && music.audioBuffer),
+  )
   const timelineSlides: TimelineSlide[] = []
   for (let index = 0; index < slides.length; index++) {
-    const startTime = slideStartTimes[index]
-    const nextStartTime =
-      index + 1 < slides.length
-        ? slideStartTimes[index + 1]
-        : startTime + baseSlideDurationSeconds
+    const startTime = boundaries[index]
+    const nextStartTime = boundaries[index + 1]
     const slideDuration = Math.max(MIN_TIMELINE_SEGMENT_SECONDS, nextStartTime - startTime)
 
     const transitionIn = selectTransitionForSlide(index, activeTransitions, transitionOrder)
@@ -253,7 +218,7 @@ export function computeTimeline(
     slides: timelineSlides,
     totalDuration,
     effectiveSlideDuration: totalDuration / slides.length,
-    beatSnapped: isBeatSnapped,
+    beatSnapped,
   }
 }
 

@@ -12,10 +12,13 @@ import type {
 } from '../types/project'
 import { PROJECT_SCHEMA_VERSION } from '../types/project'
 import type { SlideImage } from '../types/slideshow'
+import { drawSlideText } from './slideText'
 import { sanitizeSlideEffectOverrides } from './slideEffects'
 
 const DATABASE_NAME = 'QuickSlideShowProjectsDB'
-const DATABASE_VERSION = 1
+const DATABASE_VERSION = 2
+const MEDIA_STORE_NAME = 'media'
+const ASSETS_MEDIA_INDEX = 'by_mediaId'
 const PROJECTS_STORE_NAME = 'projects'
 const ASSETS_STORE_NAME = 'assets'
 const PROJECTS_UPDATED_AT_INDEX = 'by_updatedAt'
@@ -39,6 +42,8 @@ interface StoredMediaAsset {
   mimeType: string
   lastModified: number
 }
+
+type MediaReference = Omit<StoredMediaAsset, 'blob'> & { mediaId: string }
 
 interface LocalStorageProjectIndexEntry {
   id: string
@@ -133,6 +138,10 @@ function toPlainSavedSettings(settings: SavedProjectSettings): SavedProjectSetti
 function toPlainSavedSlideRecord(slide: SlideImage): SavedSlideRecord {
   return {
     id: slide.id,
+    caption: slide.caption,
+    holdSeconds: slide.holdSeconds,
+    titleCard: slide.titleCard,
+    takenAt: slide.takenAt,
     name: slide.name,
     size: slide.size,
     mimeType: slide.file.type || 'image/jpeg',
@@ -182,6 +191,17 @@ async function extractCoverThumbnailBlob(
 ): Promise<Blob | null> {
   if (!firstSlide) return null
 
+  if (firstSlide.titleCard) {
+    if (existingRecord?.slides[0]?.id === firstSlide.id && existingRecord.slides[0].caption === firstSlide.caption) {
+      return existingRecord.coverThumbnailBlob
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = 220
+    canvas.height = 124
+    const context = canvas.getContext('2d', { alpha: false })
+    if (context) drawSlideText(context, canvas.width, canvas.height, firstSlide)
+    return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'))
+  }
   if (firstSlide.thumbnailUrl) {
     try {
       const response = await fetch(firstSlide.thumbnailUrl)
@@ -204,7 +224,7 @@ async function extractCoverThumbnailBlob(
 function syncLocalStorageIndexMirror(records: SavedProjectRecord[]) {
   if (typeof window === 'undefined' || !window.localStorage) return
   try {
-    const indexEntries: LocalStorageProjectIndexEntry[] = records.map((record) => ({
+    const indexEntries: LocalStorageProjectIndexEntry[] = records.filter(record => !record.isDraft).map((record) => ({
       id: record.id,
       name: record.name,
       updatedAt: record.updatedAt,
@@ -219,6 +239,7 @@ function syncLocalStorageIndexMirror(records: SavedProjectRecord[]) {
 }
 
 export class BrowserProjectStorageRepository implements ProjectStorageRepository {
+  private readonly mediaIds = new WeakMap<Blob, string>()
   private databasePromise: Promise<IDBDatabase> | null = null
 
   isSupported(): boolean {
@@ -246,9 +267,24 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
             projectsStore.createIndex(PROJECTS_UPDATED_AT_INDEX, 'updatedAt', { unique: false })
           }
 
-          if (!database.objectStoreNames.contains(ASSETS_STORE_NAME)) {
-            const assetsStore = database.createObjectStore(ASSETS_STORE_NAME, { keyPath: 'key' })
-            assetsStore.createIndex(ASSETS_PROJECT_ID_INDEX, 'projectId', { unique: false })
+          const upgrade = openRequest.transaction!
+          const assetsStore = database.objectStoreNames.contains(ASSETS_STORE_NAME)
+            ? upgrade.objectStore(ASSETS_STORE_NAME)
+            : database.createObjectStore(ASSETS_STORE_NAME, { keyPath: 'key' })
+          if (!assetsStore.indexNames.contains(ASSETS_PROJECT_ID_INDEX)) {
+            assetsStore.createIndex(ASSETS_PROJECT_ID_INDEX, 'projectId')
+          }
+          assetsStore.createIndex(ASSETS_MEDIA_INDEX, 'mediaId')
+          const mediaStore = database.createObjectStore(MEDIA_STORE_NAME)
+          // Convert v1 inline blobs atomically. Existing project and slide IDs remain valid.
+          const cursorRequest = assetsStore.openCursor()
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result
+            if (!cursor) return
+            const { blob, ...reference } = cursor.value as StoredMediaAsset
+            mediaStore.put(blob, reference.key)
+            cursor.update({ ...reference, mediaId: reference.key })
+            cursor.continue()
           }
         }
 
@@ -290,6 +326,14 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
     payload: ProjectSavePayload,
     onProgress?: (progress: ProjectSaveProgress) => void,
   ): Promise<SavedProjectRecord> {
+    if (payload.projectId && navigator.locks) {
+      return navigator.locks.request(buildAssetKey(DATABASE_NAME, payload.projectId),
+        () => this.writeProject(payload, onProgress))
+    }
+    return this.writeProject(payload, onProgress)
+  }
+
+  private async writeProject(payload: ProjectSavePayload, onProgress?: (progress: ProjectSaveProgress) => void) {
     const database = await this.openDatabase()
     const trimmedName = payload.name.trim() || 'Untitled Slideshow'
 
@@ -297,7 +341,7 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
       ? await this.readProjectRecord(database, payload.projectId)
       : null
     const isNewProject = !existingRecord
-    const projectId = existingRecord ? existingRecord.id : generateProjectId()
+    const projectId = payload.projectId ?? generateProjectId()
     const savedAtMs = Date.now()
 
     const desiredAssets = this.buildDesiredAssets(projectId, payload)
@@ -329,6 +373,8 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
           : 0
 
       const projectRecord: SavedProjectRecord = {
+        isDraft: payload.isDraft,
+        sourceProjectId: payload.sourceProjectId,
         schemaVersion: PROJECT_SCHEMA_VERSION,
         id: projectId,
         name: trimmedName,
@@ -353,9 +399,10 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
         await this.deleteAssetKeys(database, orphanedAssetKeys)
       }
 
-      this.setLastOpenedProjectId(projectId)
-      const allRecords = await this.listProjectRecords()
-      syncLocalStorageIndexMirror(allRecords)
+      if (!payload.isDraft) {
+        this.setLastOpenedProjectId(projectId)
+        await this.listProjectRecords()
+      }
 
       return projectRecord
     } catch (err) {
@@ -374,18 +421,18 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
       throw new Error('This saved project could not be found in local storage.')
     }
 
-    const assetTransaction = database.transaction(ASSETS_STORE_NAME, 'readonly')
-    const assetsByProjectIndex = assetTransaction
-      .objectStore(ASSETS_STORE_NAME)
-      .index(ASSETS_PROJECT_ID_INDEX)
-    const storedAssets = await requestToPromise<StoredMediaAsset[]>(
-      assetsByProjectIndex.getAll(projectId),
+    const assetTransaction = database.transaction([ASSETS_STORE_NAME, MEDIA_STORE_NAME], 'readonly')
+    const references = await requestToPromise<MediaReference[]>(
+      assetTransaction.objectStore(ASSETS_STORE_NAME).index(ASSETS_PROJECT_ID_INDEX).getAll(projectId),
     )
-
+    const media = assetTransaction.objectStore(MEDIA_STORE_NAME)
     const assetsByKey = new Map<string, StoredMediaAsset>()
-    for (const asset of storedAssets) {
-      assetsByKey.set(asset.key, asset)
-    }
+    await Promise.all(references.map(async ({ mediaId, ...reference }) => {
+      const blob = await requestToPromise<Blob | undefined>(media.get(mediaId))
+      if (!blob) throw new Error('A saved media file is missing from local storage.')
+      this.mediaIds.set(blob, mediaId)
+      assetsByKey.set(reference.key, { ...reference, blob })
+    }))
 
     const restoredSlides: RestoredSlideEntry[] = []
     for (const slideRecord of projectRecord.slides) {
@@ -397,6 +444,7 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
         lastModified: slideRecord.lastModified || asset.lastModified,
       })
 
+      this.mediaIds.set(reconstructedFile, this.mediaIds.get(asset.blob)!)
       restoredSlides.push({
         record: slideRecord,
         file: reconstructedFile,
@@ -417,10 +465,12 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
       }
     }
 
-    this.setLastOpenedProjectId(projectRecord.id)
+    if (!projectRecord.isDraft) this.setLastOpenedProjectId(projectRecord.id)
 
     return {
       id: projectRecord.id,
+      isDraft: projectRecord.isDraft,
+      sourceProjectId: projectRecord.sourceProjectId,
       name: projectRecord.name,
       settings: projectRecord.settings,
       slides: restoredSlides,
@@ -459,18 +509,22 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
   }
 
   async deleteProject(projectId: string): Promise<void> {
+    if (navigator.locks) {
+      return navigator.locks.request(buildAssetKey(DATABASE_NAME, projectId), () => this.removeProject(projectId))
+    }
+    return this.removeProject(projectId)
+  }
+
+  private async removeProject(projectId: string) {
     const database = await this.openDatabase()
     const assetKeysToDelete = await this.listAssetKeysForProject(database, projectId)
 
     const transaction = database.transaction(
-      [PROJECTS_STORE_NAME, ASSETS_STORE_NAME],
+      [PROJECTS_STORE_NAME, ASSETS_STORE_NAME, MEDIA_STORE_NAME],
       'readwrite',
     )
     transaction.objectStore(PROJECTS_STORE_NAME).delete(projectId)
-    const assetsStore = transaction.objectStore(ASSETS_STORE_NAME)
-    for (const assetKey of assetKeysToDelete) {
-      assetsStore.delete(assetKey)
-    }
+    this.unlinkAssets(transaction, assetKeysToDelete)
     await transactionToPromise(transaction)
 
     if (this.getLastOpenedProjectId() === projectId) {
@@ -591,10 +645,17 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
       batchStart += ASSET_WRITE_BATCH_SIZE
     ) {
       const batch = assetsToWrite.slice(batchStart, batchStart + ASSET_WRITE_BATCH_SIZE)
-      const transaction = database.transaction(ASSETS_STORE_NAME, 'readwrite')
+      const transaction = database.transaction([ASSETS_STORE_NAME, MEDIA_STORE_NAME], 'readwrite')
       const store = transaction.objectStore(ASSETS_STORE_NAME)
-      for (const asset of batch) {
-        store.put(asset)
+      const media = transaction.objectStore(MEDIA_STORE_NAME)
+      for (const { blob, ...reference } of batch) {
+        const mediaId = this.mediaIds.get(blob) ?? reference.key
+        this.mediaIds.set(blob, mediaId)
+        const lookup = media.getKey(mediaId)
+        lookup.onsuccess = () => {
+          if (lookup.result === undefined) media.put(blob, mediaId)
+        }
+        store.put({ ...reference, mediaId })
       }
       await transactionToPromise(transaction)
 
@@ -609,12 +670,26 @@ export class BrowserProjectStorageRepository implements ProjectStorageRepository
 
   private async deleteAssetKeys(database: IDBDatabase, keys: string[]): Promise<void> {
     if (keys.length === 0) return
-    const transaction = database.transaction(ASSETS_STORE_NAME, 'readwrite')
-    const store = transaction.objectStore(ASSETS_STORE_NAME)
-    for (const key of keys) {
-      store.delete(key)
-    }
+    const transaction = database.transaction([ASSETS_STORE_NAME, MEDIA_STORE_NAME], 'readwrite')
+    this.unlinkAssets(transaction, keys)
     await transactionToPromise(transaction)
+  }
+
+  private unlinkAssets(transaction: IDBTransaction, keys: Iterable<string>) {
+    const references = transaction.objectStore(ASSETS_STORE_NAME)
+    const media = transaction.objectStore(MEDIA_STORE_NAME)
+    for (const key of keys) {
+      const lookup = references.get(key)
+      lookup.onsuccess = () => {
+        const reference: MediaReference | undefined = lookup.result
+        if (!reference) return
+        references.delete(key)
+        const remaining = references.index(ASSETS_MEDIA_INDEX).count(reference.mediaId)
+        remaining.onsuccess = () => {
+          if (remaining.result === 0) media.delete(reference.mediaId)
+        }
+      }
+    }
   }
 
   private async cleanupAssetsBestEffort(database: IDBDatabase, projectId: string): Promise<void> {
