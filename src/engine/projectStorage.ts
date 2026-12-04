@@ -118,6 +118,7 @@ function toPlainSavedSettings(settings: SavedProjectSettings): SavedProjectSetti
       fitMode: settings.effects.fitMode,
       beatSync: settings.effects.beatSync,
       colorLook: settings.effects.colorLook,
+      autoParallax: settings.effects.autoParallax,
       vignette: settings.effects.vignette,
     },
     output: {

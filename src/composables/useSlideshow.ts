@@ -158,6 +158,7 @@ export function useSlideshow(project?: {
     fitMode: 'blur-fill',
     beatSync: false,
     colorLook: 'none',
+    autoParallax: false,
     vignette: true,
   })
 
@@ -723,6 +724,7 @@ export function useSlideshow(project?: {
     effects.fitMode = settings.effects.fitMode || 'blur-fill'
     effects.beatSync = Boolean(settings.effects.beatSync)
     effects.colorLook = settings.effects.colorLook || 'none'
+    effects.autoParallax = settings.effects.autoParallax === true
     effects.vignette = Boolean(settings.effects.vignette)
 
     output.format = OUTPUT_FORMAT_OPTIONS.find(option => option.id === settings.output.format)?.id ?? 'mp4'

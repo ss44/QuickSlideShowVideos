@@ -244,6 +244,14 @@ function submitMusicUrl() {
       </div>
     </div>
 
+    <label class="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5">
+      <span>
+        <span class="block text-xs font-medium text-zinc-200">Auto foreground parallax</span>
+        <span class="text-[11px] text-zinc-500">Move one distinct subject against its background. Best with simple portrait backdrops.</span>
+      </span>
+      <input v-model="props.effects.autoParallax" type="checkbox" class="h-4 w-4 shrink-0 accent-indigo-500" />
+    </label>
+
     <!-- Beat Sync -->
     <label
       class="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-2.5"

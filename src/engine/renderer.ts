@@ -1,3 +1,4 @@
+import { automaticForeground } from './automaticForeground'
 import { prepareForegroundParallax, type ForegroundOutline } from './foregroundParallax'
 import { createReliefOverlay } from './reliefOverlay'
 import { drawSlideText } from './slideText'
@@ -494,6 +495,7 @@ export class SlideshowRenderer {
       currentTimelineSlide.transitionInDuration > 0 &&
       elapsedInCurrentSlide < currentTimelineSlide.transitionInDuration
 
+    let hasForegroundMotion = false
     if (isWithinIncomingTransition) {
       this.backdropKey = null
       const previousTimelineIndex = activeTimelineIndex - 1
@@ -559,7 +561,7 @@ export class SlideshowRenderer {
         activeTimelineIndex,
         timeSeconds,
       )
-      this.drawSingleSlide(
+      hasForegroundMotion = this.drawSingleSlide(
         targetCtx,
         canvasWidth,
         canvasHeight,
@@ -578,7 +580,7 @@ export class SlideshowRenderer {
 
     targetCtx.restore()
     return !!currentBitmap && !isWithinIncomingTransition && !currentSlideEffects.kenBurns &&
-      !currentSlideImage?.effectOverrides?.foregroundOutline
+      !hasForegroundMotion
   }
 
   private drawSingleSlide(
@@ -599,12 +601,12 @@ export class SlideshowRenderer {
     if (slide?.titleCard) {
       drawSlideText(targetCtx, canvasWidth, canvasHeight, slide)
       targetCtx.restore()
-      return
+      return false
     }
 
     if (!imageBitmap || !slide) {
       targetCtx.restore()
-      return
+      return false
     }
 
     const rotationDegrees = slide.rotation || 0
@@ -655,6 +657,8 @@ export class SlideshowRenderer {
       effects,
     )
 
+    const foregroundOutline = slide.effectOverrides?.foregroundOutline ??
+      (effects.autoParallax ? automaticForeground(imageBitmap) : null)
     this.renderForegroundPhoto(
       targetCtx,
       canvasWidth,
@@ -669,12 +673,13 @@ export class SlideshowRenderer {
       needsBackdrop,
       kenBurnsTransform,
       slide.cropPosition ?? DEFAULT_SLIDE_CROP_POSITION,
-      slide.effectOverrides?.foregroundOutline,
+      foregroundOutline ?? undefined,
       slideProgress,
     )
 
     drawSlideText(targetCtx, canvasWidth, canvasHeight, slide)
     targetCtx.restore()
+    return !!foregroundOutline
   }
 
   /**

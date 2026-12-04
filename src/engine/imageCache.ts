@@ -1,3 +1,4 @@
+import { transferAutomaticForeground } from './automaticForeground'
 import type { ComputedTimeline, PerceptualFingerprint, SlideImage } from '../types/slideshow'
 import { computePerceptualFingerprintFromBitmap } from './duplicateDetector'
 import { computeSharpnessScoreFromBitmap } from './imageQualityAnalyzer'
@@ -342,6 +343,7 @@ export class BitmapCache {
         resizeHeight: targetHeight,
         resizeQuality: 'high',
       })
+      transferAutomaticForeground(fullBitmap, resizedBitmap)
       fullBitmap.close()
       return resizedBitmap
     } catch {

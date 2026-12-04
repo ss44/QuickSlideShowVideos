@@ -172,6 +172,7 @@ export interface SmartEffectsConfig {
   fitMode: FitMode
   beatSync: boolean
   colorLook: ColorLook
+  autoParallax?: boolean
   vignette: boolean
 }
 
