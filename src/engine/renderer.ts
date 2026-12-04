@@ -1,3 +1,4 @@
+import { createReliefOverlay } from './reliefOverlay'
 import { drawSlideText } from './slideText'
 import { createRenderCanvas, getRenderContext, type RenderCanvas, type RenderContext } from './renderCanvas'
 import type {
@@ -179,6 +180,7 @@ const COLOR_LOOK_FILTERS: Record<ColorLook, string> = {
   warm: 'sepia(0.18) saturate(1.18) brightness(1.03)',
   crisp: 'contrast(1.12) saturate(1.14) brightness(1.02)',
   vintage: 'sepia(0.32) contrast(0.92) brightness(1.04) saturate(0.85)',
+  'gta-relief': 'contrast(1.12) saturate(1.25) sepia(0.12)',
   cinematic: 'contrast(1.16) saturate(0.92) brightness(0.96)',
   bw: 'grayscale(1) contrast(1.14)',
 }
@@ -409,6 +411,7 @@ export class SlideshowRenderer {
   private outgoingScratchCtx: RenderContext
   private incomingScratchCanvas: RenderCanvas
   private incomingScratchCtx: RenderContext
+  private reliefOverlays = new WeakMap<ImageBitmap, RenderCanvas>()
   private vignetteCanvas = createRenderCanvas()
   private blurScratchCanvas: RenderCanvas
   private blurScratchCtx: RenderContext
@@ -658,6 +661,7 @@ export class SlideshowRenderer {
       orientedImageHeight,
       rotationRadians,
       colorFilter,
+      effects.colorLook,
       effects.fitMode,
       needsBackdrop,
       kenBurnsTransform,
@@ -734,6 +738,7 @@ export class SlideshowRenderer {
     orientedImageHeight: number,
     rotationRadians: number,
     colorFilter: string,
+    colorLook: ColorLook,
     fitMode: FitMode,
     hasBlurredBackdrop: boolean,
     kenBurns: KenBurnsTransform,
@@ -795,6 +800,16 @@ export class SlideshowRenderer {
     }
 
     targetCtx.drawImage(imageBitmap, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
+    if (colorLook === 'gta-relief') {
+      let overlay = this.reliefOverlays.get(imageBitmap)
+      if (!overlay) {
+        overlay = createReliefOverlay(imageBitmap)
+        this.reliefOverlays.set(imageBitmap, overlay)
+      }
+      targetCtx.filter = 'none'
+      targetCtx.shadowColor = 'transparent'
+      targetCtx.drawImage(overlay, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
+    }
     targetCtx.restore()
   }
 

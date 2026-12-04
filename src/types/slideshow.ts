@@ -67,7 +67,7 @@ export const FIT_MODE_OPTIONS: LabeledOption<FitMode>[] = [
   { id: 'contain', label: 'Black Bars' },
 ]
 
-export type ColorLook = 'none' | 'warm' | 'crisp' | 'vintage' | 'bw' | 'cinematic'
+export type ColorLook = 'none' | 'warm' | 'crisp' | 'vintage' | 'bw' | 'cinematic' | 'gta-relief'
 
 export type ColorLookOption = LabeledOption<ColorLook>
 
@@ -77,6 +77,7 @@ export const COLOR_LOOK_OPTIONS: ColorLookOption[] = [
   { id: 'crisp', label: 'Crisp' },
   { id: 'vintage', label: 'Vintage' },
   { id: 'cinematic', label: 'Cinematic' },
+  { id: 'gta-relief', label: 'GTA Relief' },
   { id: 'bw', label: 'B&W' },
 ]
 
