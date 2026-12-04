@@ -358,6 +358,7 @@ export function useProjectLibrary(bindings: ProjectLibraryBindings) {
       bindings.effects.fitMode,
       bindings.effects.beatSync,
       bindings.effects.colorLook,
+      bindings.effects.autoParallax,
       bindings.effects.vignette,
       bindings.music.audioBuffer,
       bindings.music.sourceType,

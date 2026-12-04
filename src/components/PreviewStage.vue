@@ -1185,6 +1185,7 @@ defineExpose({ openFilePicker, clearBitmapCache })
                 :duration="props.timeline.slides[props.activeSlideIndex]?.duration ?? 0"
                 @text="(text, beginEdit) => emit('updateSlideText', activeSlide!.id, text, beginEdit)"
                 @hold="emit('updateSlideHold', activeSlide!.id, $event)"
+                :thumbnail-url="activeSlide.thumbnailUrl"
                 :overrides="activeSlide.effectOverrides"
                 :global-effects="props.effects"
                 :slide-number="props.activeSlideIndex + 1"

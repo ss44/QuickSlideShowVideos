@@ -1,4 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch, type Ref } from 'vue'
+import { sanitizeSlideEffectOverrides } from '../engine/slideEffects'
 import type { EncodedVideo, VideoRenderInputs } from '../engine/exporter'
 import type { PreparationCommand, PreparationUpdate } from '../engine/preparationMessages'
 import type { ExportProgress } from '../types/slideshow'
@@ -20,7 +21,7 @@ function videoSnapshot(inputs: VideoRenderInputs): VideoRenderInputs {
       caption: slide.caption,
       titleCard: slide.titleCard,
       cropPosition: { ...slide.cropPosition },
-      effectOverrides: { ...slide.effectOverrides },
+      effectOverrides: sanitizeSlideEffectOverrides(slide.effectOverrides),
       thumbnailUrl: null,
       perceptualFingerprint: null,
     })),

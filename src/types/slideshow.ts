@@ -30,6 +30,7 @@ export interface SlideCropPosition {
  * Omitted properties inherit the sequence-wide setting from `SmartEffectsConfig`.
  */
 export interface SlideEffectOverrides {
+  foregroundOutline?: { x: number; y: number }[]
   fitMode?: FitMode
   kenBurns?: boolean
   colorLook?: ColorLook
@@ -67,7 +68,7 @@ export const FIT_MODE_OPTIONS: LabeledOption<FitMode>[] = [
   { id: 'contain', label: 'Black Bars' },
 ]
 
-export type ColorLook = 'none' | 'warm' | 'crisp' | 'vintage' | 'bw' | 'cinematic'
+export type ColorLook = 'none' | 'warm' | 'crisp' | 'vintage' | 'bw' | 'cinematic' | 'gta-relief'
 
 export type ColorLookOption = LabeledOption<ColorLook>
 
@@ -77,6 +78,7 @@ export const COLOR_LOOK_OPTIONS: ColorLookOption[] = [
   { id: 'crisp', label: 'Crisp' },
   { id: 'vintage', label: 'Vintage' },
   { id: 'cinematic', label: 'Cinematic' },
+  { id: 'gta-relief', label: 'GTA Relief' },
   { id: 'bw', label: 'B&W' },
 ]
 
@@ -170,6 +172,7 @@ export interface SmartEffectsConfig {
   fitMode: FitMode
   beatSync: boolean
   colorLook: ColorLook
+  autoParallax?: boolean
   vignette: boolean
 }
 

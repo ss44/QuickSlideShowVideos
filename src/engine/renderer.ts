@@ -1,3 +1,6 @@
+import { automaticForeground } from './automaticForeground'
+import { prepareForegroundParallax, type ForegroundOutline } from './foregroundParallax'
+import { createReliefOverlay } from './reliefOverlay'
 import { drawSlideText } from './slideText'
 import { createRenderCanvas, getRenderContext, type RenderCanvas, type RenderContext } from './renderCanvas'
 import type {
@@ -179,6 +182,7 @@ const COLOR_LOOK_FILTERS: Record<ColorLook, string> = {
   warm: 'sepia(0.18) saturate(1.18) brightness(1.03)',
   crisp: 'contrast(1.12) saturate(1.14) brightness(1.02)',
   vintage: 'sepia(0.32) contrast(0.92) brightness(1.04) saturate(0.85)',
+  'gta-relief': 'contrast(1.12) saturate(1.25) sepia(0.12)',
   cinematic: 'contrast(1.16) saturate(0.92) brightness(0.96)',
   bw: 'grayscale(1) contrast(1.14)',
 }
@@ -409,6 +413,8 @@ export class SlideshowRenderer {
   private outgoingScratchCtx: RenderContext
   private incomingScratchCanvas: RenderCanvas
   private incomingScratchCtx: RenderContext
+  private parallaxLayers = new WeakMap<ImageBitmap, ReturnType<typeof prepareForegroundParallax>>()
+  private reliefOverlays = new WeakMap<ImageBitmap, RenderCanvas>()
   private vignetteCanvas = createRenderCanvas()
   private blurScratchCanvas: RenderCanvas
   private blurScratchCtx: RenderContext
@@ -489,6 +495,7 @@ export class SlideshowRenderer {
       currentTimelineSlide.transitionInDuration > 0 &&
       elapsedInCurrentSlide < currentTimelineSlide.transitionInDuration
 
+    let hasForegroundMotion = false
     if (isWithinIncomingTransition) {
       this.backdropKey = null
       const previousTimelineIndex = activeTimelineIndex - 1
@@ -554,7 +561,7 @@ export class SlideshowRenderer {
         activeTimelineIndex,
         timeSeconds,
       )
-      this.drawSingleSlide(
+      hasForegroundMotion = this.drawSingleSlide(
         targetCtx,
         canvasWidth,
         canvasHeight,
@@ -572,7 +579,8 @@ export class SlideshowRenderer {
     }
 
     targetCtx.restore()
-    return !!currentBitmap && !isWithinIncomingTransition && !currentSlideEffects.kenBurns
+    return !!currentBitmap && !isWithinIncomingTransition && !currentSlideEffects.kenBurns &&
+      !hasForegroundMotion
   }
 
   private drawSingleSlide(
@@ -593,12 +601,12 @@ export class SlideshowRenderer {
     if (slide?.titleCard) {
       drawSlideText(targetCtx, canvasWidth, canvasHeight, slide)
       targetCtx.restore()
-      return
+      return false
     }
 
     if (!imageBitmap || !slide) {
       targetCtx.restore()
-      return
+      return false
     }
 
     const rotationDegrees = slide.rotation || 0
@@ -649,6 +657,8 @@ export class SlideshowRenderer {
       effects,
     )
 
+    const foregroundOutline = slide.effectOverrides?.foregroundOutline ??
+      (effects.autoParallax ? automaticForeground(imageBitmap) : null)
     this.renderForegroundPhoto(
       targetCtx,
       canvasWidth,
@@ -658,14 +668,18 @@ export class SlideshowRenderer {
       orientedImageHeight,
       rotationRadians,
       colorFilter,
+      effects.colorLook,
       effects.fitMode,
       needsBackdrop,
       kenBurnsTransform,
       slide.cropPosition ?? DEFAULT_SLIDE_CROP_POSITION,
+      foregroundOutline ?? undefined,
+      slideProgress,
     )
 
     drawSlideText(targetCtx, canvasWidth, canvasHeight, slide)
     targetCtx.restore()
+    return !!foregroundOutline
   }
 
   /**
@@ -734,10 +748,13 @@ export class SlideshowRenderer {
     orientedImageHeight: number,
     rotationRadians: number,
     colorFilter: string,
+    colorLook: ColorLook,
     fitMode: FitMode,
     hasBlurredBackdrop: boolean,
     kenBurns: KenBurnsTransform,
     cropPosition: SlideCropPosition,
+    foregroundOutline: ForegroundOutline | undefined,
+    slideProgress: number,
   ) {
     targetCtx.save()
     if (colorFilter !== 'none') {
@@ -794,8 +811,49 @@ export class SlideshowRenderer {
       targetCtx.shadowBlur = Math.max(16, Math.round(canvasWidth * 0.02))
     }
 
-    targetCtx.drawImage(imageBitmap, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
+    targetCtx.translate(-drawWidth / 2, -drawHeight / 2)
+    targetCtx.scale(drawWidth, drawHeight)
+    let reliefOverlay: RenderCanvas | undefined
+    if (colorLook === 'gta-relief') {
+      reliefOverlay = this.reliefOverlays.get(imageBitmap)
+      if (!reliefOverlay) {
+        reliefOverlay = createReliefOverlay(imageBitmap)
+        this.reliefOverlays.set(imageBitmap, reliefOverlay)
+      }
+    }
+    this.drawPhotoLayers(targetCtx, imageBitmap, colorFilter, reliefOverlay)
+    if (foregroundOutline && slideProgress > 0) {
+      let layers = this.parallaxLayers.get(imageBitmap)
+      if (layers?.outline !== foregroundOutline) {
+        layers = prepareForegroundParallax(imageBitmap, foregroundOutline)
+        this.parallaxLayers.set(imageBitmap, layers)
+      }
+      targetCtx.shadowColor = 'transparent'
+      targetCtx.save()
+      targetCtx.clip(layers.path)
+      targetCtx.filter = colorFilter
+      targetCtx.drawImage(layers.patch, 0, 0, 1, 1)
+      targetCtx.restore()
+
+      targetCtx.beginPath()
+      targetCtx.rect(0, 0, 1, 1)
+      targetCtx.clip()
+      const travel = 0.035 * Math.min(drawWidth, drawHeight) / drawWidth
+      targetCtx.translate(travel * (1 - Math.cos(Math.PI * slideProgress)) / 2, 0)
+      targetCtx.clip(layers.path)
+      this.drawPhotoLayers(targetCtx, imageBitmap, colorFilter, reliefOverlay)
+    }
     targetCtx.restore()
+  }
+
+  private drawPhotoLayers(ctx: RenderContext, bitmap: ImageBitmap, filter: string, relief?: RenderCanvas) {
+    ctx.filter = filter
+    ctx.drawImage(bitmap, 0, 0, 1, 1)
+    if (relief) {
+      ctx.filter = 'none'
+      ctx.shadowColor = 'transparent'
+      ctx.drawImage(relief, 0, 0, 1, 1)
+    }
   }
 
   private renderVignetteOverlay(

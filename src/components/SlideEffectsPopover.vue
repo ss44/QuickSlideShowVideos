@@ -26,6 +26,7 @@ const TOGGLE_OVERRIDE_CHOICES: LabeledOption<ToggleOverrideChoice>[] = [
 const props = defineProps<{
   overrides: SlideEffectOverrides
   globalEffects: SmartEffectsConfig
+  thumbnailUrl: string | null
   slideNumber: number
   caption?: string
   holdSeconds?: number
@@ -42,6 +43,16 @@ const emit = defineEmits<{
   (e: 'reset' | 'centerCrop'): void
   (e: 'close'): void
 }>()
+
+const draftOutline = ref<NonNullable<SlideEffectOverrides['foregroundOutline']> | null>(null)
+function addOutlinePoint(event: MouseEvent) {
+  if (!draftOutline.value || draftOutline.value.length >= 128) return
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  draftOutline.value.push({
+    x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+    y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)),
+  })
+}
 
 const isEditingText = ref(false)
 const hasAnyOverride = computed(() => hasSlideEffectOverrides(props.overrides))
@@ -136,6 +147,28 @@ function optionButtonClass(isSelected: boolean): string {
       <button v-if="holdSeconds !== undefined" class="text-xs text-indigo-300" @click="emit('hold')">Use slideshow timing</button>
       <p class="text-[11px] text-zinc-400">A fixed hold keeps its length during beat sync. Match Music Length divides the remaining time among the other slides, with a minimum of 0.4 seconds each.</p>
       <template v-if="!titleCard">
+        <section v-if="thumbnailUrl" class="space-y-2 text-xs">
+          <div class="font-medium">Foreground parallax</div>
+          <template v-if="draftOutline">
+            <p class="text-zinc-400">Tap around one subject’s outline, then apply to animate it.</p>
+            <div class="relative cursor-crosshair" @click="addOutlinePoint">
+              <img :src="thumbnailUrl" class="block w-full" draggable="false" alt="Photo for outlining the foreground subject" />
+              <svg class="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+                <polygon :points="draftOutline.map(p => p.x + ',' + p.y).join(' ')" fill="rgba(99,102,241,0.3)" stroke="white" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+                <circle v-for="(point, index) in draftOutline" :key="index" :cx="point.x" :cy="point.y" r=".009" fill="white" />
+              </svg>
+            </div>
+            <div class="flex gap-3 text-indigo-300">
+              <button :disabled="draftOutline.length < 3" class="disabled:opacity-40" @click="applyOverridePatch('foregroundOutline', draftOutline); draftOutline = null">Apply</button>
+              <button :disabled="!draftOutline.length" @click="draftOutline.pop()">Undo point</button>
+              <button @click="draftOutline = null">Cancel</button>
+            </div>
+          </template>
+          <div v-else class="flex gap-3 text-indigo-300">
+            <button @click="draftOutline = []">{{ overrides.foregroundOutline ? 'Redraw outline' : 'Outline a subject' }}</button>
+            <button v-if="overrides.foregroundOutline" @click="applyOverridePatch('foregroundOutline', undefined)">Remove</button>
+          </div>
+        </section>
         <!-- Framing -->
         <div>
           <div class="mb-1.5 text-[11px] font-medium text-zinc-300">Framing</div>
