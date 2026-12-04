@@ -30,6 +30,7 @@ export interface SlideCropPosition {
  * Omitted properties inherit the sequence-wide setting from `SmartEffectsConfig`.
  */
 export interface SlideEffectOverrides {
+  foregroundOutline?: { x: number; y: number }[]
   fitMode?: FitMode
   kenBurns?: boolean
   colorLook?: ColorLook

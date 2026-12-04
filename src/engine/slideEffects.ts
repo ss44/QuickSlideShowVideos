@@ -50,6 +50,12 @@ export function sanitizeSlideEffectOverrides(
     sanitized.vignette = rawOverrides.vignette
   }
 
+  const outline = rawOverrides.foregroundOutline
+  if (Array.isArray(outline) && outline.length >= 3 && outline.length <= 128 &&
+      outline.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y) &&
+        point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1)) {
+    sanitized.foregroundOutline = outline.map(({ x, y }) => ({ x, y }))
+  }
   return sanitized
 }
 
@@ -60,7 +66,7 @@ export function countSlideEffectOverrides(
   overrides: SlideEffectOverrides | undefined | null,
 ): number {
   if (!overrides) return 0
-  let count = 0
+  let count = overrides.foregroundOutline ? 1 : 0
   if (overrides.fitMode !== undefined) count++
   if (overrides.kenBurns !== undefined) count++
   if (overrides.colorLook !== undefined) count++
@@ -117,6 +123,7 @@ export function serializeSlideEffectOverrides(
 ): string {
   if (!overrides) return ''
   return [
+    JSON.stringify(overrides.foregroundOutline ?? []),
     overrides.fitMode ?? '',
     overrides.kenBurns === undefined ? '' : overrides.kenBurns ? '1' : '0',
     overrides.colorLook ?? '',
@@ -159,6 +166,7 @@ export function formatSlideOverrideSummaryLabel(
   if (overrideCount === 0 || !overrides) return 'Slide FX'
 
   if (overrideCount === 1) {
+    if (overrides.foregroundOutline) return 'Parallax'
     if (overrides.fitMode !== undefined) return getFitModeLabel(overrides.fitMode)
     if (overrides.colorLook !== undefined) return getColorLookLabel(overrides.colorLook)
     if (overrides.kenBurns !== undefined) return overrides.kenBurns ? 'Motion On' : 'Motion Off'
@@ -179,7 +187,7 @@ export function describeSlideEffectOverrides(
   overrides: SlideEffectOverrides | undefined | null,
 ): string {
   if (!overrides) return ''
-  const parts: string[] = []
+  const parts: string[] = overrides.foregroundOutline ? ['Foreground parallax'] : []
 
   if (overrides.fitMode !== undefined) {
     parts.push(`Framing: ${getFitModeLabel(overrides.fitMode)}`)
